@@ -21,19 +21,13 @@ async function main(): Promise<void> {
     queueName,
     async (job) => {
       const inputS3Uri = job.data.inputS3Uri?.trim();
-      const outputS3Uri = job.data.outputS3Uri?.trim();
 
       if (!inputS3Uri || !inputS3Uri.startsWith('s3://')) {
         throw new Error(`Invalid inputS3Uri: ${inputS3Uri}`);
       }
-      if (!outputS3Uri || !outputS3Uri.startsWith('s3://')) {
-        throw new Error(`Invalid outputS3Uri: ${outputS3Uri}`);
-      }
 
       const { bucketName: inputBucketName, keyPrefix: inputObjectKey } =
         parseS3Uri(inputS3Uri);
-      const { bucketName: outputBucketName, keyPrefix: outputKeyPrefix } =
-        parseS3Uri(outputS3Uri);
 
       if (!inputObjectKey || inputObjectKey.trim().length === 0) {
         throw new Error(`Input S3 URI must include object key: ${inputS3Uri}`);
@@ -47,8 +41,6 @@ async function main(): Promise<void> {
       const result = await parseViaBdaAndIngestToOpenSearch({
         inputs3bucket: inputBucketName,
         inputs3key: inputObjectKey,
-        outputs3bucket: outputBucketName,
-        outputs3uri: outputKeyPrefix,
       });
 
       logWithTimestamp(

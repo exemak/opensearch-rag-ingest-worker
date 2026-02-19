@@ -10,7 +10,7 @@ import { createBedrockDataAutomationRuntimeClient, createS3Client } from '../cli
 import { collectStandardOutputResultS3Uris, extractPageFirstTextFromBdaOutput } from '../utils/bda';
 import { requireEnv } from '../utils/env';
 import { logWithTimestamp } from '../utils/logging';
-import { parseS3Uri, readJsonFromS3, resolveOutputS3Uri } from '../utils/s3';
+import { parseS3Uri, readJsonFromS3 } from '../utils/s3';
 
 const FINAL_FAILURE_STATUSES = new Set<BedrockDataAutomationStatus>([
   'ServiceError',
@@ -24,8 +24,6 @@ async function sleep(milliseconds: number): Promise<void> {
 export async function parseWithBda(params: {
   inputs3bucket: string;
   inputs3key: string;
-  outputs3bucket: string;
-  outputs3uri: string;
   bedrockDataAutomationRuntimeClient?: BedrockDataAutomationRuntimeClient;
   s3Client?: S3Client;
 }): Promise<{
@@ -37,6 +35,7 @@ export async function parseWithBda(params: {
 }> {
   const dataAutomationProjectArn = requireEnv('BDA_PROJECT_ARN');
   const dataAutomationProfileArn = requireEnv('BDA_PROFILE_ARN');
+  const bdaResultsTmpDir = requireEnv('BDA_RESULTS_TMP_DIR');
   const stage = 'LIVE';
 
   const bedrockDataAutomationRuntimeClient =
@@ -45,10 +44,19 @@ export async function parseWithBda(params: {
   const s3Client = params.s3Client ?? createS3Client();
 
   const inputS3Uri = `s3://${params.inputs3bucket}/${params.inputs3key}`;
-  const outputS3Uri = resolveOutputS3Uri({
-    outputs3bucket: params.outputs3bucket,
-    outputs3uri: params.outputs3uri,
-  });
+  const { bucketName: tmpBucketName, keyPrefix: tmpKeyPrefix } =
+    parseS3Uri(bdaResultsTmpDir);
+  if (!tmpBucketName) {
+    throw new Error(`Invalid BDA_RESULTS_TMP_DIR: ${bdaResultsTmpDir}`);
+  }
+
+  const normalizedTmpPrefix = tmpKeyPrefix.replace(/^\/+|\/+$/g, '');
+  const sourceKeyScoped = params.inputs3key.replace(/^\/+/, '');
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const outputKey = normalizedTmpPrefix
+    ? `${normalizedTmpPrefix}/${sourceKeyScoped}/${timestamp}`
+    : `${sourceKeyScoped}/${timestamp}`;
+  const outputS3Uri = `s3://${tmpBucketName}/${outputKey}`;
 
   logWithTimestamp(
     'BDA',

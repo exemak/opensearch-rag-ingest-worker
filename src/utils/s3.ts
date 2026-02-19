@@ -1,4 +1,4 @@
-import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 import type { S3Location } from '../types';
 
@@ -18,25 +18,6 @@ export function parseS3Uri(s3Uri: string): S3Location {
   const keyPrefix = withoutScheme.slice(firstSlashIndex + 1);
 
   return { bucketName, keyPrefix };
-}
-
-export function resolveOutputS3Uri(params: {
-  outputs3bucket: string;
-  outputs3uri: string;
-}): string {
-  const { outputs3bucket, outputs3uri } = params;
-  if (outputs3uri.startsWith('s3://')) {
-    return outputs3uri;
-  }
-
-  if (!outputs3bucket || outputs3bucket.trim().length === 0) {
-    throw new Error(
-      'outputs3bucket is required when outputs3uri is not a full s3:// URI',
-    );
-  }
-
-  const normalizedKey = outputs3uri.replace(/^\//, '');
-  return `s3://${outputs3bucket}/${normalizedKey}`;
 }
 
 async function streamToString(
@@ -69,4 +50,42 @@ export async function readJsonFromS3<T>(params: {
 
   const textBody = await streamToString(getResponse.Body as any);
   return JSON.parse(textBody) as T;
+}
+
+export async function readTextFromS3(params: {
+  s3Client: S3Client;
+  bucketName: string;
+  keyName: string;
+}): Promise<string> {
+  const getResponse = await params.s3Client.send(
+    new GetObjectCommand({
+      Bucket: params.bucketName,
+      Key: params.keyName,
+    }),
+  );
+
+  if (!getResponse.Body) {
+    throw new Error(
+      `Empty body for s3://${params.bucketName}/${params.keyName}`,
+    );
+  }
+
+  return await streamToString(getResponse.Body as any);
+}
+
+export async function writeTextToS3(params: {
+  s3Client: S3Client;
+  bucketName: string;
+  keyName: string;
+  bodyText: string;
+  contentType?: string;
+}): Promise<void> {
+  await params.s3Client.send(
+    new PutObjectCommand({
+      Bucket: params.bucketName,
+      Key: params.keyName,
+      Body: params.bodyText,
+      ContentType: params.contentType ?? 'text/markdown; charset=utf-8',
+    }),
+  );
 }
