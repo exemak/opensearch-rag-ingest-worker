@@ -1,0 +1,167 @@
+import {
+  BedrockDataAutomationRuntimeClient,
+  GetDataAutomationStatusCommand,
+  InvokeDataAutomationAsyncCommand,
+} from '@aws-sdk/client-bedrock-data-automation-runtime';
+import { S3Client } from '@aws-sdk/client-s3';
+
+import type { BdaJobMetadata, BdaStandardOutput, BedrockDataAutomationStatus } from '../types';
+import { createBedrockDataAutomationRuntimeClient, createS3Client } from '../clients';
+import { collectStandardOutputResultS3Uris, extractPageFirstTextFromBdaOutput } from '../utils/bda';
+import { requireEnv } from '../utils/env';
+import { logWithTimestamp } from '../utils/logging';
+import { parseS3Uri, readJsonFromS3, resolveOutputS3Uri } from '../utils/s3';
+
+const FINAL_FAILURE_STATUSES = new Set<BedrockDataAutomationStatus>([
+  'ServiceError',
+  'ClientError',
+]);
+
+async function sleep(milliseconds: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+export async function parseWithBda(params: {
+  inputs3bucket: string;
+  inputs3key: string;
+  outputs3bucket: string;
+  outputs3uri: string;
+  bedrockDataAutomationRuntimeClient?: BedrockDataAutomationRuntimeClient;
+  s3Client?: S3Client;
+}): Promise<{
+  invocationArn: string;
+  outputMetadataS3Uri: string;
+  outputJsonS3Uri: string;
+  combinedText: string;
+  segmentCount: number;
+}> {
+  const dataAutomationProjectArn = requireEnv('BDA_PROJECT_ARN');
+  const dataAutomationProfileArn = requireEnv('BDA_PROFILE_ARN');
+  const stage = 'LIVE';
+
+  const bedrockDataAutomationRuntimeClient =
+    params.bedrockDataAutomationRuntimeClient ??
+    createBedrockDataAutomationRuntimeClient();
+  const s3Client = params.s3Client ?? createS3Client();
+
+  const inputS3Uri = `s3://${params.inputs3bucket}/${params.inputs3key}`;
+  const outputS3Uri = resolveOutputS3Uri({
+    outputs3bucket: params.outputs3bucket,
+    outputs3uri: params.outputs3uri,
+  });
+
+  logWithTimestamp(
+    'BDA',
+    `BDA parsing started. input=${inputS3Uri}, output=${outputS3Uri}`,
+  );
+
+  const invokeResponse = await bedrockDataAutomationRuntimeClient.send(
+    new InvokeDataAutomationAsyncCommand({
+      inputConfiguration: { s3Uri: inputS3Uri },
+      outputConfiguration: { s3Uri: outputS3Uri },
+      dataAutomationConfiguration: {
+        dataAutomationProjectArn,
+        stage,
+      },
+      dataAutomationProfileArn,
+    }),
+  );
+
+  const invocationArn = invokeResponse.invocationArn;
+  if (!invocationArn) {
+    throw new Error('InvokeDataAutomationAsync did not return invocationArn');
+  }
+
+  logWithTimestamp('BDA', `BDA invocationArn=${invocationArn}`);
+
+  let outputMetadataS3Uri: string | null = null;
+  let lastStatus: BedrockDataAutomationStatus | null = null;
+
+  while (true) {
+    const statusResponse = await bedrockDataAutomationRuntimeClient.send(
+      new GetDataAutomationStatusCommand({ invocationArn }),
+    );
+
+    const status = statusResponse.status as BedrockDataAutomationStatus;
+    if (status !== lastStatus) {
+      logWithTimestamp('BDA', `Parsing status: ${status}`);
+      lastStatus = status;
+    }
+
+    if (status === 'Success') {
+      outputMetadataS3Uri = statusResponse.outputConfiguration?.s3Uri ?? null;
+      break;
+    }
+
+    if (FINAL_FAILURE_STATUSES.has(status)) {
+      const errorMessage = statusResponse.errorMessage ?? 'Unknown error';
+      const errorType = statusResponse.errorType ?? 'UnknownErrorType';
+      throw new Error(`BDA failed: ${status} ${errorType}: ${errorMessage}`);
+    }
+
+    await sleep(3000);
+  }
+
+  if (!outputMetadataS3Uri) {
+    throw new Error(
+      'Status is Success but outputConfiguration.s3Uri is missing',
+    );
+  }
+
+  const { bucketName: metadataBucketName, keyPrefix: metadataKeyName } =
+    parseS3Uri(outputMetadataS3Uri);
+
+  const jobMetadata = await readJsonFromS3<BdaJobMetadata>({
+    s3Client,
+    bucketName: metadataBucketName,
+    keyName: metadataKeyName,
+  });
+
+  const segmentResultS3Uris = collectStandardOutputResultS3Uris(jobMetadata);
+
+  if (segmentResultS3Uris.length === 0) {
+    throw new Error(
+      `job_metadata.json does not contain any standard_output_path: ${JSON.stringify(jobMetadata).slice(0, 400)}`,
+    );
+  }
+
+  const segmentTexts: string[] = [];
+
+  for (let segmentIndex = 0; segmentIndex < segmentResultS3Uris.length; segmentIndex += 1) {
+    const segmentS3Uri = segmentResultS3Uris[segmentIndex];
+    const { bucketName: resultBucketName, keyPrefix: resultKeyName } =
+      parseS3Uri(segmentS3Uri);
+
+    const bdaOutput = await readJsonFromS3<BdaStandardOutput>({
+      s3Client,
+      bucketName: resultBucketName,
+      keyName: resultKeyName,
+    });
+
+    const extractedText = extractPageFirstTextFromBdaOutput(bdaOutput);
+
+    if (extractedText && extractedText.trim().length > 0) {
+      segmentTexts.push(extractedText);
+    }
+  }
+
+  const combinedText = segmentTexts.join('\n\n');
+
+  if (!combinedText || combinedText.trim().length < 20) {
+    throw new Error('BDA output does not contain usable text across segments');
+  }
+
+  logWithTimestamp('BDA', 'BDA parsing finished');
+  logWithTimestamp('BDA', `Parsing result (text):\n${combinedText}`);
+
+  return {
+    invocationArn,
+    outputMetadataS3Uri,
+    outputJsonS3Uri:
+      segmentResultS3Uris.length === 1
+        ? segmentResultS3Uris[0]
+        : outputMetadataS3Uri,
+    combinedText,
+    segmentCount: segmentResultS3Uris.length,
+  };
+}
