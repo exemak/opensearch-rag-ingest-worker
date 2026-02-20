@@ -2,28 +2,32 @@ import type { AccessControl } from './src/types';
 import { optionalEnv } from './src/utils/env';
 import 'dotenv/config';
 
+export type QueueJobCommon = {
+  correlationId: string;
+  requestedAt: string;
+};
 
-export type IngestQueueIngestJob = {
+export type IngestQueueIngestJob = QueueJobCommon & {
   kind: 'ingest';
   inputS3Uri: string;
   knowledgeBaseId?: string;
   accessControl?: AccessControl;
 };
 
-export type IngestQueueDeleteJob = {
+export type IngestQueueDeleteJob = QueueJobCommon & {
   kind: 'delete';
   inputS3Uri: string;
   knowledgeBaseId?: string;
 };
 
-export type IngestQueueUpdateAclJob = {
+export type IngestQueueUpdateAclJob = QueueJobCommon & {
   kind: 'updateAcl';
   inputS3Uri: string;
   knowledgeBaseId?: string;
   accessControl: AccessControl;
 };
 
-export type IngestQueueMoveKnowledgeBaseJob = {
+export type IngestQueueMoveKnowledgeBaseJob = QueueJobCommon & {
   kind: 'moveKnowledgeBase';
   inputS3Uri: string;
   fromKnowledgeBaseId?: string;
@@ -35,6 +39,17 @@ export type IngestQueueJob =
   | IngestQueueDeleteJob
   | IngestQueueUpdateAclJob
   | IngestQueueMoveKnowledgeBaseJob;
+
+export type QueueJobResult = {
+  kind: IngestQueueJob['kind'];
+  status: 'completed';
+  jobId: string;
+  correlationId: string;
+  knowledgeBaseId?: string;
+  inputS3Uri: string;
+  finishedAt: string;
+  result: Record<string, unknown>;
+};
 
 export function getRedisUrl(): string {
   return optionalEnv('REDIS_URL') ?? 'redis://127.0.0.1:6379';

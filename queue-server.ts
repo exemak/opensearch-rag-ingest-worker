@@ -13,6 +13,7 @@ import {
   getIngestQueueName,
   getWorkerConcurrency,
   type IngestQueueJob,
+  type QueueJobResult,
 } from './queue-config';
 import { logWithTimestamp } from './src/utils/logging';
 import { parseS3Uri } from './src/utils/s3';
@@ -22,10 +23,11 @@ async function main(): Promise<void> {
   const queueName = getIngestQueueName();
   const workerConcurrency = getWorkerConcurrency();
 
-  const worker = new Worker<IngestQueueJob, unknown, string>(
+  const worker = new Worker<IngestQueueJob, QueueJobResult, string>(
     queueName,
     async (job) => {
       const inputS3Uri = job.data.inputS3Uri?.trim();
+      const correlationId = job.data.correlationId?.trim() || `job-${job.id}`;
 
       if (!inputS3Uri || !inputS3Uri.startsWith('s3://')) {
         throw new Error(`Invalid inputS3Uri: ${inputS3Uri}`);
@@ -38,14 +40,25 @@ async function main(): Promise<void> {
         throw new Error(`Input S3 URI must include object key: ${inputS3Uri}`);
       }
 
+      await job.updateProgress({
+        stage: 'received',
+        correlationId,
+        kind: job.data.kind,
+      });
+
       logWithTimestamp(
         'QUEUE-SERVER',
-        `Start jobId=${job.id} attempt=${job.attemptsStarted} input=${inputS3Uri} kind=${job.data.kind}`,
+        `Start jobId=${job.id} attempt=${job.attemptsStarted} input=${inputS3Uri} kind=${job.data.kind} correlationId=${correlationId}`,
       );
+      await job.updateProgress({
+        stage: 'processing',
+        correlationId,
+        kind: job.data.kind,
+      });
 
       if (job.data.kind === 'ingest') {
         const knowledgeBaseId = job.data.knowledgeBaseId?.trim() || 'main';
-        const result = await parseViaBdaAndIngestToOpenSearch({
+        const operationResult = await parseViaBdaAndIngestToOpenSearch({
           inputs3bucket: inputBucketName,
           inputs3key: inputObjectKey,
           knowledgeBaseId,
@@ -53,26 +66,48 @@ async function main(): Promise<void> {
         });
         logWithTimestamp(
           'QUEUE-SERVER',
-          `Done jobId=${job.id} operation=ingest documentId=${result.documentId} indexedChunks=${result.indexedChunks}`,
+          `Done jobId=${job.id} operation=ingest documentId=${operationResult.documentId} indexedChunks=${operationResult.indexedChunks} correlationId=${correlationId}`,
         );
+        const result: QueueJobResult = {
+          kind: job.data.kind,
+          status: 'completed',
+          jobId: String(job.id),
+          correlationId,
+          knowledgeBaseId,
+          inputS3Uri,
+          finishedAt: new Date().toISOString(),
+          result: operationResult as unknown as Record<string, unknown>,
+        };
+        await job.updateProgress({ stage: 'completed', correlationId, kind: job.data.kind });
         return result;
       }
 
       if (job.data.kind === 'delete') {
-        const result = await deleteDocumentBySource({
+        const operationResult = await deleteDocumentBySource({
           sourceBucket: inputBucketName,
           sourceKey: inputObjectKey,
           knowledgeBaseId: job.data.knowledgeBaseId,
         });
         logWithTimestamp(
           'QUEUE-SERVER',
-          `Done jobId=${job.id} operation=delete documentId=${result.documentId} deletedChunks=${result.deletedChunks}`,
+          `Done jobId=${job.id} operation=delete documentId=${operationResult.documentId} deletedChunks=${operationResult.deletedChunks} correlationId=${correlationId}`,
         );
+        const result: QueueJobResult = {
+          kind: job.data.kind,
+          status: 'completed',
+          jobId: String(job.id),
+          correlationId,
+          knowledgeBaseId: job.data.knowledgeBaseId?.trim() || 'main',
+          inputS3Uri,
+          finishedAt: new Date().toISOString(),
+          result: operationResult as unknown as Record<string, unknown>,
+        };
+        await job.updateProgress({ stage: 'completed', correlationId, kind: job.data.kind });
         return result;
       }
 
       if (job.data.kind === 'updateAcl') {
-        const result = await updateDocumentAclBySource({
+        const operationResult = await updateDocumentAclBySource({
           sourceBucket: inputBucketName,
           sourceKey: inputObjectKey,
           knowledgeBaseId: job.data.knowledgeBaseId,
@@ -80,13 +115,24 @@ async function main(): Promise<void> {
         });
         logWithTimestamp(
           'QUEUE-SERVER',
-          `Done jobId=${job.id} operation=updateAcl documentId=${result.documentId} updatedChunks=${result.updatedChunks}`,
+          `Done jobId=${job.id} operation=updateAcl documentId=${operationResult.documentId} updatedChunks=${operationResult.updatedChunks} correlationId=${correlationId}`,
         );
+        const result: QueueJobResult = {
+          kind: job.data.kind,
+          status: 'completed',
+          jobId: String(job.id),
+          correlationId,
+          knowledgeBaseId: job.data.knowledgeBaseId?.trim() || 'main',
+          inputS3Uri,
+          finishedAt: new Date().toISOString(),
+          result: operationResult as unknown as Record<string, unknown>,
+        };
+        await job.updateProgress({ stage: 'completed', correlationId, kind: job.data.kind });
         return result;
       }
 
       if (job.data.kind === 'moveKnowledgeBase') {
-        const result = await moveDocumentBetweenKnowledgeBases({
+        const operationResult = await moveDocumentBetweenKnowledgeBases({
           sourceBucket: inputBucketName,
           sourceKey: inputObjectKey,
           fromKnowledgeBaseId: job.data.fromKnowledgeBaseId,
@@ -94,8 +140,19 @@ async function main(): Promise<void> {
         });
         logWithTimestamp(
           'QUEUE-SERVER',
-          `Done jobId=${job.id} operation=moveKnowledgeBase fromDocumentId=${result.fromDocumentId} toDocumentId=${result.toDocumentId} movedChunks=${result.movedChunks}`,
+          `Done jobId=${job.id} operation=moveKnowledgeBase fromDocumentId=${operationResult.fromDocumentId} toDocumentId=${operationResult.toDocumentId} movedChunks=${operationResult.movedChunks} correlationId=${correlationId}`,
         );
+        const result: QueueJobResult = {
+          kind: job.data.kind,
+          status: 'completed',
+          jobId: String(job.id),
+          correlationId,
+          knowledgeBaseId: job.data.toKnowledgeBaseId,
+          inputS3Uri,
+          finishedAt: new Date().toISOString(),
+          result: operationResult as unknown as Record<string, unknown>,
+        };
+        await job.updateProgress({ stage: 'completed', correlationId, kind: job.data.kind });
         return result;
       }
 

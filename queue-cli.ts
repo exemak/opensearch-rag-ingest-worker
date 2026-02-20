@@ -39,6 +39,7 @@ function readCliArgs(): IngestQueueJob {
     const isPublicArg = args[3]?.trim();
     const allowedUsersCsv = args[4]?.trim();
     const allowedGroupsCsv = args[5]?.trim();
+    const correlationId = args[6]?.trim() || randomUUID();
 
     if (!inputS3Uri || !inputS3Uri.startsWith('s3://')) {
       throw new Error(
@@ -57,6 +58,8 @@ function readCliArgs(): IngestQueueJob {
     });
 
     return {
+      correlationId,
+      requestedAt: new Date().toISOString(),
       kind: 'ingest',
       inputS3Uri,
       knowledgeBaseId,
@@ -68,6 +71,7 @@ function readCliArgs(): IngestQueueJob {
     const inputS3Uri = args[1]?.trim();
     const knowledgeBaseId =
       args[2]?.trim() || process.env.KNOWLEDGE_BASE_ID?.trim() || 'main';
+    const correlationId = args[3]?.trim() || randomUUID();
 
     if (!inputS3Uri || !inputS3Uri.startsWith('s3://')) {
       throw new Error(
@@ -76,6 +80,8 @@ function readCliArgs(): IngestQueueJob {
     }
 
     return {
+      correlationId,
+      requestedAt: new Date().toISOString(),
       kind: 'delete',
       inputS3Uri,
       knowledgeBaseId,
@@ -89,6 +95,7 @@ function readCliArgs(): IngestQueueJob {
     const isPublicArg = args[3]?.trim();
     const allowedUsersCsv = args[4]?.trim();
     const allowedGroupsCsv = args[5]?.trim();
+    const correlationId = args[6]?.trim() || randomUUID();
 
     if (!inputS3Uri || !inputS3Uri.startsWith('s3://') || isPublicArg === undefined) {
       throw new Error(
@@ -103,6 +110,8 @@ function readCliArgs(): IngestQueueJob {
     });
 
     return {
+      correlationId,
+      requestedAt: new Date().toISOString(),
       kind: 'updateAcl',
       inputS3Uri,
       knowledgeBaseId,
@@ -115,6 +124,7 @@ function readCliArgs(): IngestQueueJob {
     const fromKnowledgeBaseId =
       args[2]?.trim() || process.env.KNOWLEDGE_BASE_ID?.trim() || 'main';
     const toKnowledgeBaseId = args[3]?.trim();
+    const correlationId = args[4]?.trim() || randomUUID();
 
     if (
       !inputS3Uri ||
@@ -128,6 +138,8 @@ function readCliArgs(): IngestQueueJob {
     }
 
     return {
+      correlationId,
+      requestedAt: new Date().toISOString(),
       kind: 'moveKnowledgeBase',
       inputS3Uri,
       fromKnowledgeBaseId,
@@ -160,7 +172,7 @@ async function main(): Promise<void> {
 
   logWithTimestamp(
     'QUEUE-CLI',
-    `Enqueued jobId=${job.id} queue=${queueName} attempts=${attempts} kind=${jobPayload.kind}`,
+    `Enqueued jobId=${job.id} queue=${queueName} attempts=${attempts} kind=${jobPayload.kind} correlationId=${jobPayload.correlationId}`,
   );
 
   await queue.close();
