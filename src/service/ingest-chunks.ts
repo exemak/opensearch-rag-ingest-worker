@@ -21,8 +21,8 @@ export async function ingestTextToOpenSearch(params: {
   documentId: string;
   sourceBucket: string;
   sourceKey: string;
+  parsedKey?: string;
   segmentIndex?: number;
-  segmentS3Uri?: string;
 }): Promise<{
   indexedChunks: number;
   embeddingDimension: number;
@@ -33,6 +33,9 @@ export async function ingestTextToOpenSearch(params: {
 
   logWithTimestamp('INGEST', `Ingest started documentId=${params.documentId}`);
   logWithTimestamp('INGEST', `Source: s3://${params.sourceBucket}/${params.sourceKey}`);
+  if (params.parsedKey) {
+    logWithTimestamp('INGEST', `Parsed file key: ${params.parsedKey}`);
+  }
 
   const { cleanedText, chunkTexts } = await splitTextToChunks({
     inputText: params.inputText,
@@ -95,8 +98,8 @@ export async function ingestTextToOpenSearch(params: {
         embedding: embeddings[chunkIndex],
         sourceBucket: params.sourceBucket,
         sourceKey: params.sourceKey,
+        parsedKey: params.parsedKey,
         segmentIndex: params.segmentIndex,
-        segmentS3Uri: params.segmentS3Uri,
       };
     },
   );

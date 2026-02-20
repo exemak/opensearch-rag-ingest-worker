@@ -145,6 +145,7 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
     documentId,
     sourceBucket: params.inputs3bucket,
     sourceKey: params.inputs3key,
+    parsedKey: parsedMarkdownTarget.keyName,
   });
 
   return {

@@ -32,8 +32,8 @@ export async function ensureIndexExists(params: {
           endChar: { type: 'integer' },
           sourceBucket: { type: 'keyword' },
           sourceKey: { type: 'keyword' },
+          parsedKey: { type: 'keyword' },
           segmentIndex: { type: 'integer' },
-          segmentS3Uri: { type: 'keyword' },
           embedding: {
             type: 'knn_vector',
             dimension: params.embeddingDimension,
