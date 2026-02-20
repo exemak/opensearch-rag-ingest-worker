@@ -21,6 +21,7 @@ async function main(): Promise<void> {
     queueName,
     async (job) => {
       const inputS3Uri = job.data.inputS3Uri?.trim();
+      const knowledgeBaseId = job.data.knowledgeBaseId?.trim() || 'main';
 
       if (!inputS3Uri || !inputS3Uri.startsWith('s3://')) {
         throw new Error(`Invalid inputS3Uri: ${inputS3Uri}`);
@@ -35,12 +36,13 @@ async function main(): Promise<void> {
 
       logWithTimestamp(
         'QUEUE-SERVER',
-        `Start jobId=${job.id} attempt=${job.attemptsStarted} input=${inputS3Uri}`,
+        `Start jobId=${job.id} attempt=${job.attemptsStarted} input=${inputS3Uri} knowledgeBaseId=${knowledgeBaseId}`,
       );
 
       const result = await parseViaBdaAndIngestToOpenSearch({
         inputs3bucket: inputBucketName,
         inputs3key: inputObjectKey,
+        knowledgeBaseId,
       });
 
       logWithTimestamp(

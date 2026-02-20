@@ -4,6 +4,7 @@ import 'dotenv/config';
 
 export type IngestQueueJob = {
   inputS3Uri: string;
+  knowledgeBaseId?: string;
 };
 
 export function getRedisUrl(): string {

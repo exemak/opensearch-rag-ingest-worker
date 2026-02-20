@@ -46,8 +46,8 @@ export type IngestedChunkDocument = {
   embedding: number[];
   sourceBucket?: string;
   sourceKey?: string;
+  knowledgeBaseId?: string;
   parsedKey?: string;
-  segmentIndex?: number;
 };
 
 export type BedrockDataAutomationFinalStatus =

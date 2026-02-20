@@ -4,10 +4,13 @@ import { prepareTextForChunking } from './text';
 
 export async function splitTextToChunks(params: {
   inputText: string;
+  inputTextAlreadyPrepared?: boolean;
   chunkSize?: number;
   chunkOverlap?: number;
 }): Promise<{ cleanedText: string; chunkTexts: string[] }> {
-  const cleanedText = prepareTextForChunking(params.inputText);
+  const cleanedText = params.inputTextAlreadyPrepared
+    ? params.inputText
+    : prepareTextForChunking(params.inputText);
 
   const textSplitter = new MarkdownTextSplitter({
     chunkSize: params.chunkSize ?? 1400,

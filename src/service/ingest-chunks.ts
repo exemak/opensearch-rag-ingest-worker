@@ -21,8 +21,9 @@ export async function ingestTextToOpenSearch(params: {
   documentId: string;
   sourceBucket: string;
   sourceKey: string;
+  knowledgeBaseId: string;
   parsedKey?: string;
-  segmentIndex?: number;
+  inputTextAlreadyPrepared?: boolean;
 }): Promise<{
   indexedChunks: number;
   embeddingDimension: number;
@@ -33,12 +34,14 @@ export async function ingestTextToOpenSearch(params: {
 
   logWithTimestamp('INGEST', `Ingest started documentId=${params.documentId}`);
   logWithTimestamp('INGEST', `Source: s3://${params.sourceBucket}/${params.sourceKey}`);
+  logWithTimestamp('INGEST', `Knowledge base: ${params.knowledgeBaseId}`);
   if (params.parsedKey) {
     logWithTimestamp('INGEST', `Parsed file key: ${params.parsedKey}`);
   }
 
   const { cleanedText, chunkTexts } = await splitTextToChunks({
     inputText: params.inputText,
+    inputTextAlreadyPrepared: params.inputTextAlreadyPrepared,
   });
 
   if (chunkTexts.length === 0) {
@@ -98,8 +101,8 @@ export async function ingestTextToOpenSearch(params: {
         embedding: embeddings[chunkIndex],
         sourceBucket: params.sourceBucket,
         sourceKey: params.sourceKey,
+        knowledgeBaseId: params.knowledgeBaseId,
         parsedKey: params.parsedKey,
-        segmentIndex: params.segmentIndex,
       };
     },
   );

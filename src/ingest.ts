@@ -16,6 +16,7 @@ import { chooseParseRouteByKey } from './utils/file-routing';
 import { createDocumentIdFromStableSource } from './utils/ids';
 import { logWithTimestamp } from './utils/logging';
 import { readTextFromS3, writeTextToS3 } from './utils/s3';
+import { prepareTextForChunking } from './utils/text';
 
 type ParseResult =
   | {
@@ -88,11 +89,13 @@ async function parseInputToMarkdown(params: {
 export async function parseViaBdaAndIngestToOpenSearch(params: {
   inputs3bucket: string;
   inputs3key: string;
+  knowledgeBaseId?: string;
   bedrockDataAutomationRuntimeClient?: BedrockDataAutomationRuntimeClient;
   s3Client?: S3Client;
   bedrockRuntimeClient?: BedrockRuntimeClient;
   openSearchClient?: OpenSearchClient;
 }): Promise<{
+  knowledgeBaseId: string;
   parser: 'bda' | 'direct-text';
   parsedMarkdownS3Uri: string;
   invocationArn?: string;
@@ -109,6 +112,7 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
   const bedrockRuntimeClient =
     params.bedrockRuntimeClient ?? createBedrockRuntimeClient();
   const openSearchClient = params.openSearchClient ?? createOpenSearchClient();
+  const knowledgeBaseId = params.knowledgeBaseId?.trim() || 'main';
 
   const parseResult = await parseInputToMarkdown({
     inputs3bucket: params.inputs3bucket,
@@ -116,6 +120,7 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
     bedrockDataAutomationRuntimeClient,
     s3Client,
   });
+  const canonicalMarkdownText = prepareTextForChunking(parseResult.markdownText);
 
   const parsedMarkdownTarget = buildParsedMarkdownTarget({
     sourceBucket: params.inputs3bucket,
@@ -125,7 +130,7 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
     s3Client,
     bucketName: parsedMarkdownTarget.bucketName,
     keyName: parsedMarkdownTarget.keyName,
-    bodyText: parseResult.markdownText,
+    bodyText: canonicalMarkdownText,
   });
   logWithTimestamp(
     'INGEST',
@@ -135,20 +140,24 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
   const documentId = createDocumentIdFromStableSource({
     sourceBucket: params.inputs3bucket,
     sourceKey: params.inputs3key,
+    knowledgeBaseId,
   });
   logWithTimestamp('INGEST', `documentId=${documentId}`);
 
   const ingestResult = await ingestTextToOpenSearch({
-    inputText: parseResult.markdownText,
+    inputText: canonicalMarkdownText,
+    inputTextAlreadyPrepared: true,
     openSearchClient,
     bedrockRuntimeClient,
     documentId,
     sourceBucket: params.inputs3bucket,
     sourceKey: params.inputs3key,
+    knowledgeBaseId,
     parsedKey: parsedMarkdownTarget.keyName,
   });
 
   return {
+    knowledgeBaseId,
     parser: parseResult.parser,
     parsedMarkdownS3Uri: parsedMarkdownTarget.s3Uri,
     invocationArn:
