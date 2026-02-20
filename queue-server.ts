@@ -4,6 +4,11 @@ import { Worker } from 'bullmq';
 
 import { parseViaBdaAndIngestToOpenSearch } from './src/ingest';
 import {
+  deleteDocumentBySource,
+  moveDocumentBetweenKnowledgeBases,
+  updateDocumentAclBySource,
+} from './src/service/document-ops';
+import {
   createRedisConnectionOptions,
   getIngestQueueName,
   getWorkerConcurrency,
@@ -21,7 +26,6 @@ async function main(): Promise<void> {
     queueName,
     async (job) => {
       const inputS3Uri = job.data.inputS3Uri?.trim();
-      const knowledgeBaseId = job.data.knowledgeBaseId?.trim() || 'main';
 
       if (!inputS3Uri || !inputS3Uri.startsWith('s3://')) {
         throw new Error(`Invalid inputS3Uri: ${inputS3Uri}`);
@@ -36,21 +40,66 @@ async function main(): Promise<void> {
 
       logWithTimestamp(
         'QUEUE-SERVER',
-        `Start jobId=${job.id} attempt=${job.attemptsStarted} input=${inputS3Uri} knowledgeBaseId=${knowledgeBaseId}`,
+        `Start jobId=${job.id} attempt=${job.attemptsStarted} input=${inputS3Uri} kind=${job.data.kind}`,
       );
 
-      const result = await parseViaBdaAndIngestToOpenSearch({
-        inputs3bucket: inputBucketName,
-        inputs3key: inputObjectKey,
-        knowledgeBaseId,
-      });
+      if (job.data.kind === 'ingest') {
+        const knowledgeBaseId = job.data.knowledgeBaseId?.trim() || 'main';
+        const result = await parseViaBdaAndIngestToOpenSearch({
+          inputs3bucket: inputBucketName,
+          inputs3key: inputObjectKey,
+          knowledgeBaseId,
+          accessControl: job.data.accessControl,
+        });
+        logWithTimestamp(
+          'QUEUE-SERVER',
+          `Done jobId=${job.id} operation=ingest documentId=${result.documentId} indexedChunks=${result.indexedChunks}`,
+        );
+        return result;
+      }
 
-      logWithTimestamp(
-        'QUEUE-SERVER',
-        `Done jobId=${job.id} documentId=${result.documentId} indexedChunks=${result.indexedChunks}`,
-      );
+      if (job.data.kind === 'delete') {
+        const result = await deleteDocumentBySource({
+          sourceBucket: inputBucketName,
+          sourceKey: inputObjectKey,
+          knowledgeBaseId: job.data.knowledgeBaseId,
+        });
+        logWithTimestamp(
+          'QUEUE-SERVER',
+          `Done jobId=${job.id} operation=delete documentId=${result.documentId} deletedChunks=${result.deletedChunks}`,
+        );
+        return result;
+      }
 
-      return result;
+      if (job.data.kind === 'updateAcl') {
+        const result = await updateDocumentAclBySource({
+          sourceBucket: inputBucketName,
+          sourceKey: inputObjectKey,
+          knowledgeBaseId: job.data.knowledgeBaseId,
+          accessControl: job.data.accessControl,
+        });
+        logWithTimestamp(
+          'QUEUE-SERVER',
+          `Done jobId=${job.id} operation=updateAcl documentId=${result.documentId} updatedChunks=${result.updatedChunks}`,
+        );
+        return result;
+      }
+
+      if (job.data.kind === 'moveKnowledgeBase') {
+        const result = await moveDocumentBetweenKnowledgeBases({
+          sourceBucket: inputBucketName,
+          sourceKey: inputObjectKey,
+          fromKnowledgeBaseId: job.data.fromKnowledgeBaseId,
+          toKnowledgeBaseId: job.data.toKnowledgeBaseId,
+        });
+        logWithTimestamp(
+          'QUEUE-SERVER',
+          `Done jobId=${job.id} operation=moveKnowledgeBase fromDocumentId=${result.fromDocumentId} toDocumentId=${result.toDocumentId} movedChunks=${result.movedChunks}`,
+        );
+        return result;
+      }
+
+      throw new Error(`Unsupported job kind: ${(job.data as any).kind}`);
     },
     {
       connection,

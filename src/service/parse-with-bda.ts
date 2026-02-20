@@ -1,12 +1,10 @@
 import {
-  BedrockDataAutomationRuntimeClient,
   GetDataAutomationStatusCommand,
   InvokeDataAutomationAsyncCommand,
 } from '@aws-sdk/client-bedrock-data-automation-runtime';
-import { S3Client } from '@aws-sdk/client-s3';
 
 import type { BdaJobMetadata, BdaStandardOutput, BedrockDataAutomationStatus } from '../types';
-import { createBedrockDataAutomationRuntimeClient, createS3Client } from '../clients';
+import { getBedrockDataAutomationRuntimeClient } from '../clients';
 import { collectStandardOutputResultS3Uris, extractPageFirstTextFromBdaOutput } from '../utils/bda';
 import { requireEnv } from '../utils/env';
 import { logWithTimestamp } from '../utils/logging';
@@ -24,8 +22,6 @@ async function sleep(milliseconds: number): Promise<void> {
 export async function parseWithBda(params: {
   inputs3bucket: string;
   inputs3key: string;
-  bedrockDataAutomationRuntimeClient?: BedrockDataAutomationRuntimeClient;
-  s3Client?: S3Client;
 }): Promise<{
   invocationArn: string;
   outputMetadataS3Uri: string;
@@ -39,9 +35,7 @@ export async function parseWithBda(params: {
   const stage = 'LIVE';
 
   const bedrockDataAutomationRuntimeClient =
-    params.bedrockDataAutomationRuntimeClient ??
-    createBedrockDataAutomationRuntimeClient();
-  const s3Client = params.s3Client ?? createS3Client();
+    getBedrockDataAutomationRuntimeClient();
 
   const inputS3Uri = `s3://${params.inputs3bucket}/${params.inputs3key}`;
   const { bucketName: tmpBucketName, keyPrefix: tmpKeyPrefix } =
@@ -120,7 +114,6 @@ export async function parseWithBda(params: {
     parseS3Uri(outputMetadataS3Uri);
 
   const jobMetadata = await readJsonFromS3<BdaJobMetadata>({
-    s3Client,
     bucketName: metadataBucketName,
     keyName: metadataKeyName,
   });
@@ -141,7 +134,6 @@ export async function parseWithBda(params: {
       parseS3Uri(segmentS3Uri);
 
     const bdaOutput = await readJsonFromS3<BdaStandardOutput>({
-      s3Client,
       bucketName: resultBucketName,
       keyName: resultKeyName,
     });

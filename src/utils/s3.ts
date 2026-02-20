@@ -1,5 +1,6 @@
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
+import { getS3Client } from '../clients';
 import type { S3Location } from '../types';
 
 export function parseS3Uri(s3Uri: string): S3Location {
@@ -31,11 +32,12 @@ async function streamToString(
 }
 
 export async function readJsonFromS3<T>(params: {
-  s3Client: S3Client;
+  s3Client?: S3Client;
   bucketName: string;
   keyName: string;
 }): Promise<T> {
-  const getResponse = await params.s3Client.send(
+  const s3Client = params.s3Client ?? getS3Client();
+  const getResponse = await s3Client.send(
     new GetObjectCommand({
       Bucket: params.bucketName,
       Key: params.keyName,
@@ -53,11 +55,12 @@ export async function readJsonFromS3<T>(params: {
 }
 
 export async function readTextFromS3(params: {
-  s3Client: S3Client;
+  s3Client?: S3Client;
   bucketName: string;
   keyName: string;
 }): Promise<string> {
-  const getResponse = await params.s3Client.send(
+  const s3Client = params.s3Client ?? getS3Client();
+  const getResponse = await s3Client.send(
     new GetObjectCommand({
       Bucket: params.bucketName,
       Key: params.keyName,
@@ -74,13 +77,14 @@ export async function readTextFromS3(params: {
 }
 
 export async function writeTextToS3(params: {
-  s3Client: S3Client;
+  s3Client?: S3Client;
   bucketName: string;
   keyName: string;
   bodyText: string;
   contentType?: string;
 }): Promise<void> {
-  await params.s3Client.send(
+  const s3Client = params.s3Client ?? getS3Client();
+  await s3Client.send(
     new PutObjectCommand({
       Bucket: params.bucketName,
       Key: params.keyName,

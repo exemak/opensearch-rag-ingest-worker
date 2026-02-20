@@ -9,6 +9,12 @@ import { Client as OpenSearchClient } from '@opensearch-project/opensearch';
 import { requireEnv } from './utils/env';
 
 const awsCredentialProvider = defaultProvider();
+let bedrockDataAutomationRuntimeClientSingleton:
+  | BedrockDataAutomationRuntimeClient
+  | null = null;
+let s3ClientSingleton: S3Client | null = null;
+let bedrockRuntimeClientSingleton: BedrockRuntimeClient | null = null;
+let openSearchClientSingleton: OpenSearchClient | null = null;
 
 export function createBedrockDataAutomationRuntimeClient(): BedrockDataAutomationRuntimeClient {
   const region = requireEnv('AWS_REGION');
@@ -37,4 +43,33 @@ export function createBedrockRuntimeClient(): BedrockRuntimeClient {
 export function createOpenSearchClient(): OpenSearchClient {
   const nodeUrl = requireEnv('OPENSEARCH_URL');
   return new OpenSearchClient({ node: nodeUrl });
+}
+
+export function getBedrockDataAutomationRuntimeClient(): BedrockDataAutomationRuntimeClient {
+  if (!bedrockDataAutomationRuntimeClientSingleton) {
+    bedrockDataAutomationRuntimeClientSingleton =
+      createBedrockDataAutomationRuntimeClient();
+  }
+  return bedrockDataAutomationRuntimeClientSingleton;
+}
+
+export function getS3Client(): S3Client {
+  if (!s3ClientSingleton) {
+    s3ClientSingleton = createS3Client();
+  }
+  return s3ClientSingleton;
+}
+
+export function getBedrockRuntimeClient(): BedrockRuntimeClient {
+  if (!bedrockRuntimeClientSingleton) {
+    bedrockRuntimeClientSingleton = createBedrockRuntimeClient();
+  }
+  return bedrockRuntimeClientSingleton;
+}
+
+export function getOpenSearchClient(): OpenSearchClient {
+  if (!openSearchClientSingleton) {
+    openSearchClientSingleton = createOpenSearchClient();
+  }
+  return openSearchClientSingleton;
 }

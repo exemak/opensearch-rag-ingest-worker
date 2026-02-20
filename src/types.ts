@@ -3,6 +3,12 @@ export type S3Location = {
   keyPrefix: string;
 };
 
+export type AccessControl = {
+  isPublic: boolean;
+  allowedGroups: string[];
+  allowedUsers: string[];
+};
+
 export type BdaJobMetadata = {
   job_id?: string;
   job_status?: string;
@@ -48,6 +54,7 @@ export type IngestedChunkDocument = {
   sourceKey?: string;
   knowledgeBaseId?: string;
   parsedKey?: string;
+  accessControl?: AccessControl;
 };
 
 export type BedrockDataAutomationFinalStatus =

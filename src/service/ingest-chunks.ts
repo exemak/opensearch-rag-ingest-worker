@@ -1,8 +1,6 @@
-import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
-import { Client as OpenSearchClient } from '@opensearch-project/opensearch';
-
+import { getBedrockRuntimeClient } from '../clients';
 import { embedManyInParallel } from '../embeddings';
-import type { IngestedChunkDocument } from '../types';
+import type { AccessControl, IngestedChunkDocument } from '../types';
 import { createChunkId } from '../utils/ids';
 import { splitTextToChunks, estimateStartOffsetsBySearch } from '../utils/chunking';
 import { logWithTimestamp } from '../utils/logging';
@@ -15,19 +13,19 @@ import { optionalEnv, requireEnv } from '../utils/env';
 
 export async function ingestTextToOpenSearch(params: {
   inputText: string;
-  openSearchClient: OpenSearchClient;
-  bedrockRuntimeClient: BedrockRuntimeClient;
   indexName?: string;
   documentId: string;
   sourceBucket: string;
   sourceKey: string;
   knowledgeBaseId: string;
   parsedKey?: string;
+  accessControl: AccessControl;
   inputTextAlreadyPrepared?: boolean;
 }): Promise<{
   indexedChunks: number;
   embeddingDimension: number;
 }> {
+  const bedrockRuntimeClient = getBedrockRuntimeClient();
   const indexName = params.indexName ?? requireEnv('OPENSEARCH_INDEX');
   const embeddingModelId = optionalEnv('BEDROCK_EMBEDDING_MODEL_ID');
   const concurrency = Number(optionalEnv('EMBEDDING_CONCURRENCY') ?? '30');
@@ -38,6 +36,10 @@ export async function ingestTextToOpenSearch(params: {
   if (params.parsedKey) {
     logWithTimestamp('INGEST', `Parsed file key: ${params.parsedKey}`);
   }
+  logWithTimestamp(
+    'INGEST',
+    `Access control: isPublic=${params.accessControl.isPublic}, allowedUsers=${params.accessControl.allowedUsers.length}, allowedGroups=${params.accessControl.allowedGroups.length}`,
+  );
 
   const { cleanedText, chunkTexts } = await splitTextToChunks({
     inputText: params.inputText,
@@ -61,7 +63,7 @@ export async function ingestTextToOpenSearch(params: {
   }
 
   const embeddings = await embedManyInParallel({
-    bedrockRuntimeClient: params.bedrockRuntimeClient,
+    bedrockRuntimeClient,
     texts: chunkTexts,
     concurrency: Number.isFinite(concurrency) && concurrency > 0 ? concurrency : 30,
     modelId: embeddingModelId,
@@ -73,13 +75,11 @@ export async function ingestTextToOpenSearch(params: {
   }
 
   await ensureIndexExists({
-    openSearchClient: params.openSearchClient,
     indexName,
     embeddingDimension,
   });
 
   const deletedChunks = await deleteChunksByDocumentId({
-    openSearchClient: params.openSearchClient,
     indexName,
     documentId: params.documentId,
   });
@@ -103,12 +103,12 @@ export async function ingestTextToOpenSearch(params: {
         sourceKey: params.sourceKey,
         knowledgeBaseId: params.knowledgeBaseId,
         parsedKey: params.parsedKey,
+        accessControl: params.accessControl,
       };
     },
   );
 
   await bulkIndexChunks({
-    openSearchClient: params.openSearchClient,
     indexName,
     chunkDocuments,
   });

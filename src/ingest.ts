@@ -1,22 +1,13 @@
-import { BedrockDataAutomationRuntimeClient } from '@aws-sdk/client-bedrock-data-automation-runtime';
-import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
-import { S3Client } from '@aws-sdk/client-s3';
-import { Client as OpenSearchClient } from '@opensearch-project/opensearch';
-
-import {
-  createBedrockDataAutomationRuntimeClient,
-  createBedrockRuntimeClient,
-  createOpenSearchClient,
-  createS3Client,
-} from './clients';
 import { ingestTextToOpenSearch } from './service/ingest-chunks';
 import { parseWithBda } from './service/parse-with-bda';
 import { optionalEnv } from './utils/env';
+import { normalizeAccessControl } from './utils/access-control';
 import { chooseParseRouteByKey } from './utils/file-routing';
 import { createDocumentIdFromStableSource } from './utils/ids';
 import { logWithTimestamp } from './utils/logging';
 import { readTextFromS3, writeTextToS3 } from './utils/s3';
 import { prepareTextForChunking } from './utils/text';
+import type { AccessControl } from './types';
 
 type ParseResult =
   | {
@@ -52,15 +43,12 @@ function buildParsedMarkdownTarget(params: {
 async function parseInputToMarkdown(params: {
   inputs3bucket: string;
   inputs3key: string;
-  bedrockDataAutomationRuntimeClient: BedrockDataAutomationRuntimeClient;
-  s3Client: S3Client;
 }): Promise<ParseResult> {
   const parseRoute = chooseParseRouteByKey(params.inputs3key);
   logWithTimestamp('INGEST', `Selected parse route: ${parseRoute}`);
 
   if (parseRoute === 'direct-text') {
     const text = await readTextFromS3({
-      s3Client: params.s3Client,
       bucketName: params.inputs3bucket,
       keyName: params.inputs3key,
     });
@@ -73,8 +61,6 @@ async function parseInputToMarkdown(params: {
   const bdaResult = await parseWithBda({
     inputs3bucket: params.inputs3bucket,
     inputs3key: params.inputs3key,
-    bedrockDataAutomationRuntimeClient: params.bedrockDataAutomationRuntimeClient,
-    s3Client: params.s3Client,
   });
 
   return {
@@ -90,10 +76,7 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
   inputs3bucket: string;
   inputs3key: string;
   knowledgeBaseId?: string;
-  bedrockDataAutomationRuntimeClient?: BedrockDataAutomationRuntimeClient;
-  s3Client?: S3Client;
-  bedrockRuntimeClient?: BedrockRuntimeClient;
-  openSearchClient?: OpenSearchClient;
+  accessControl?: Partial<AccessControl>;
 }): Promise<{
   knowledgeBaseId: string;
   parser: 'bda' | 'direct-text';
@@ -105,20 +88,12 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
   embeddingDimension: number;
   segmentCount?: number;
 }> {
-  const bedrockDataAutomationRuntimeClient =
-    params.bedrockDataAutomationRuntimeClient ??
-    createBedrockDataAutomationRuntimeClient();
-  const s3Client = params.s3Client ?? createS3Client();
-  const bedrockRuntimeClient =
-    params.bedrockRuntimeClient ?? createBedrockRuntimeClient();
-  const openSearchClient = params.openSearchClient ?? createOpenSearchClient();
   const knowledgeBaseId = params.knowledgeBaseId?.trim() || 'main';
+  const accessControl = normalizeAccessControl(params.accessControl);
 
   const parseResult = await parseInputToMarkdown({
     inputs3bucket: params.inputs3bucket,
     inputs3key: params.inputs3key,
-    bedrockDataAutomationRuntimeClient,
-    s3Client,
   });
   const canonicalMarkdownText = prepareTextForChunking(parseResult.markdownText);
 
@@ -127,7 +102,6 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
     sourceKey: params.inputs3key,
   });
   await writeTextToS3({
-    s3Client,
     bucketName: parsedMarkdownTarget.bucketName,
     keyName: parsedMarkdownTarget.keyName,
     bodyText: canonicalMarkdownText,
@@ -147,13 +121,12 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
   const ingestResult = await ingestTextToOpenSearch({
     inputText: canonicalMarkdownText,
     inputTextAlreadyPrepared: true,
-    openSearchClient,
-    bedrockRuntimeClient,
     documentId,
     sourceBucket: params.inputs3bucket,
     sourceKey: params.inputs3key,
     knowledgeBaseId,
     parsedKey: parsedMarkdownTarget.keyName,
+    accessControl,
   });
 
   return {
