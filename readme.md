@@ -1,21 +1,66 @@
-Necessary vars:
+# Knowledge base microservice (using opensearch + redis + bullMQ for queues)
 
-AWS_REGION="eu-central-1"
+This service parses files from S3, stores canonical parsed Markdown back to S3, chunks and embeds content, and indexes chunks into OpenSearch.
+
+It supports queue operations:
+- `ingest`
+- `delete`
+- `updateAcl`
+- `moveKnowledgeBase`
+
+## Run
+
+Build:
+
+```bash
+npm run build
+```
+
+Start worker:
+
+```bash
+npm run queue:server
+```
+
+Enqueue jobs (examples):
+
+```bash
+node dist/queue-cli.js ingest s3://bucket/key.pdf main true
+node dist/queue-cli.js delete s3://bucket/key.pdf main
+node dist/queue-cli.js updateAcl s3://bucket/key.pdf main false user1,user2 groupA,groupB
+node dist/queue-cli.js moveKnowledgeBase s3://bucket/key.pdf main finance
+```
+
+Docker Compose:
+
+```bash
+docker compose up --build -d
+```
+
+## Environment Variables
+
+Required:
+
+```env
+AWS_REGION=eu-central-1
 OPENSEARCH_URL=http://localhost:9200
 OPENSEARCH_INDEX=knowledge_chunks
-BDA_PROJECT_ARN=arn:aws:bedrock:eu-central-1:471112877650:data-automation-project/58cbabc75b33
-BDA_PROFILE_ARN=arn:aws:bedrock:eu-central-1:471112877650:data-automation-profile/eu.data-automation-v1
-BDA_RESULTS_TMP_DIR=s3://test-retrieval-env/parsed-output
+BDA_PROJECT_ARN=arn:aws:bedrock:...
+BDA_PROFILE_ARN=arn:aws:bedrock:...
+BDA_RESULTS_TMP_DIR=s3://your-bucket/tmp/bda
+```
 
+Optional:
 
-Optional vars:
-PARSED_MD_S3_BUCKET (default: source bucket)
-PARSED_MD_S3_PREFIX (default: empty)
-BEDROCK_EMBEDDING_MODEL_ID (default: amazon.titan-embed-text-v2)
-EMBEDDING_CONCURRENCY (default: 30)
-REDIS_URL (default: redis://127.0.0.1:6379)
-INGEST_QUEUE_NAME (default: ingest-jobs)
-INGEST_WORKER_CONCURRENCY (default: 2)
-INGEST_JOB_ATTEMPTS (default: 3)
-INGEST_JOB_BACKOFF_MS (default: 5000)
-KNOWLEDGE_BASE_ID (default: main)
+```env
+PARSED_MD_S3_BUCKET=              # default: source bucket
+PARSED_MD_S3_PREFIX=              # default: empty
+BEDROCK_EMBEDDING_MODEL_ID=       # default: amazon.titan-embed-text-v2:0
+EMBEDDING_CONCURRENCY=30          # default: 30
+REDIS_URL=redis://127.0.0.1:6379  # default
+INGEST_QUEUE_NAME=ingest-jobs     # default
+INGEST_WORKER_CONCURRENCY=2       # default
+INGEST_JOB_ATTEMPTS=3             # default
+INGEST_JOB_BACKOFF_MS=5000        # default
+KNOWLEDGE_BASE_ID=main            # default for CLI if not passed as arg
+```
