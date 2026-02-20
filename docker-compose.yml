@@ -1,0 +1,43 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: ingest-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ingest-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ingest-worker
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_URL: redis://redis:6379
+      AWS_REGION: ${AWS_REGION}
+      OPENSEARCH_URL: ${OPENSEARCH_URL}
+      OPENSEARCH_INDEX: ${OPENSEARCH_INDEX}
+      BDA_PROJECT_ARN: ${BDA_PROJECT_ARN}
+      BDA_PROFILE_ARN: ${BDA_PROFILE_ARN}
+      BDA_RESULTS_TMP_DIR: ${BDA_RESULTS_TMP_DIR}
+      INGEST_QUEUE_NAME: ${INGEST_QUEUE_NAME:-ingest-jobs}
+      INGEST_WORKER_CONCURRENCY: ${INGEST_WORKER_CONCURRENCY:-2}
+      INGEST_JOB_ATTEMPTS: ${INGEST_JOB_ATTEMPTS:-3}
+      INGEST_JOB_BACKOFF_MS: ${INGEST_JOB_BACKOFF_MS:-5000}
+      BEDROCK_EMBEDDING_MODEL_ID: ${BEDROCK_EMBEDDING_MODEL_ID:-amazon.titan-embed-text-v2:0}
+      EMBEDDING_CONCURRENCY: ${EMBEDDING_CONCURRENCY:-30}
+      PARSED_MD_S3_BUCKET: ${PARSED_MD_S3_BUCKET:-}
+      PARSED_MD_S3_PREFIX: ${PARSED_MD_S3_PREFIX:-}
+      #     uncomment in the dev env
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+
