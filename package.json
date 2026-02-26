@@ -7,7 +7,8 @@
   "scripts": {
     "build": "tsc",
     "queue:server": "node dist/queue-server.js",
-    "queue:cli": "node dist/queue-cli.js"
+    "queue:cli": "node dist/queue-cli.js",
+    "retrieve:cli": "node dist/integration/knowledge-base-service/knowledge-base-retrieve-cli.js"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-data-automation-runtime": "^3.993.0",

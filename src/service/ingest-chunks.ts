@@ -58,7 +58,7 @@ export async function ingestTextToOpenSearch(params: {
     const chunkId = createChunkId(params.documentId, chunkIndex);
     logWithTimestamp(
       'INGEST',
-      `Chunk #${chunkIndex}: chunkId=${chunkId}, [${startChar}, ${endChar}), length=${chunkText.length}\n${chunkText}`,
+      `Chunk #${chunkIndex}: chunkId=${chunkId}, [${startChar}, ${endChar}), length=${chunkText.length}\n`,
     );
   }
 

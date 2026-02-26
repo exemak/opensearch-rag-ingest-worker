@@ -78,6 +78,8 @@ export async function parseWithBda(params: {
 
   let outputMetadataS3Uri: string | null = null;
   let lastStatus: BedrockDataAutomationStatus | null = null;
+  const pollingStartedAt = Date.now();
+  let lastHeartbeatAt = pollingStartedAt;
 
   while (true) {
     const statusResponse = await bedrockDataAutomationRuntimeClient.send(
@@ -86,8 +88,19 @@ export async function parseWithBda(params: {
 
     const status = statusResponse.status as BedrockDataAutomationStatus;
     if (status !== lastStatus) {
-      logWithTimestamp('BDA', `Parsing status: ${status}`);
+      logWithTimestamp(
+        'BDA',
+        `Parsing status: ${status}, invocationArn=${invocationArn}`,
+      );
       lastStatus = status;
+      lastHeartbeatAt = Date.now();
+    } else if (Date.now() - lastHeartbeatAt >= 60_000) {
+      const elapsedSeconds = Math.floor((Date.now() - pollingStartedAt) / 1000);
+      logWithTimestamp(
+        'BDA',
+        `Parsing is still running. status=${status}, invocationArn=${invocationArn}, elapsedSec=${elapsedSeconds}`,
+      );
+      lastHeartbeatAt = Date.now();
     }
 
     if (status === 'Success') {
@@ -98,7 +111,9 @@ export async function parseWithBda(params: {
     if (FINAL_FAILURE_STATUSES.has(status)) {
       const errorMessage = statusResponse.errorMessage ?? 'Unknown error';
       const errorType = statusResponse.errorType ?? 'UnknownErrorType';
-      throw new Error(`BDA failed: ${status} ${errorType}: ${errorMessage}`);
+      throw new Error(
+        `BDA failed: status=${status}, errorType=${errorType}, invocationArn=${invocationArn}, errorMessage=${errorMessage}`,
+      );
     }
 
     await sleep(3000);
@@ -151,8 +166,8 @@ export async function parseWithBda(params: {
     throw new Error('BDA output does not contain usable text across segments');
   }
 
-  logWithTimestamp('BDA', 'BDA parsing finished');
-  logWithTimestamp('BDA', `Parsing result (text):\n${combinedText}`);
+  logWithTimestamp('BDA', `BDA parsing finished. invocationArn=${invocationArn}`);
+  // logWithTimestamp('BDA', `Parsing result (text):\n${combinedText}`);
 
   return {
     invocationArn,
