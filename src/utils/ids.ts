@@ -6,9 +6,13 @@ export function createDocumentIdFromStableSource(params: {
   knowledgeBaseId?: string;
 }): string {
   const knowledgeBaseId = params.knowledgeBaseId?.trim() || 'main';
-  const stableText = `kb:${knowledgeBaseId}|s3://${params.sourceBucket}/${params.sourceKey}`;
-  const hash = createHash('sha256').update(stableText).digest('hex').slice(0, 24);
-  return `doc_${hash}`;
+  const sourceStableText = `path_s3://${params.sourceBucket}/${params.sourceKey}_kbId_${knowledgeBaseId}`;
+  const sourceHash = createHash('sha256')
+    .update(sourceStableText)
+    .digest('hex')
+    .slice(0, 16);
+
+  return `doc_${sourceHash}`;
 }
 
 export function createChunkId(documentId: string, chunkIndex: number): string {
