@@ -1,0 +1,10 @@
+server.host: "0.0.0.0"
+
+opensearch.hosts:
+  - "http://opensearch-node1:9200"
+  - "http://opensearch-node2:9200"
+opensearch.ssl.verificationMode: none
+
+data_source.enabled: true
+workspace.enabled: false
+explore.enabled: false
