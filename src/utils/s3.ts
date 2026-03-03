@@ -31,6 +31,16 @@ async function streamToString(
   return Buffer.concat(chunks).toString('utf-8');
 }
 
+async function streamToBuffer(
+  readableStream: AsyncIterable<Uint8Array> | any,
+): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of readableStream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
 export async function readJsonFromS3<T>(params: {
   s3Client?: S3Client;
   bucketName: string;
@@ -74,6 +84,28 @@ export async function readTextFromS3(params: {
   }
 
   return await streamToString(getResponse.Body as any);
+}
+
+export async function readBufferFromS3(params: {
+  s3Client?: S3Client;
+  bucketName: string;
+  keyName: string;
+}): Promise<Buffer> {
+  const s3Client = params.s3Client ?? getS3Client();
+  const getResponse = await s3Client.send(
+    new GetObjectCommand({
+      Bucket: params.bucketName,
+      Key: params.keyName,
+    }),
+  );
+
+  if (!getResponse.Body) {
+    throw new Error(
+      `Empty body for s3://${params.bucketName}/${params.keyName}`,
+    );
+  }
+
+  return await streamToBuffer(getResponse.Body as any);
 }
 
 export async function writeTextToS3(params: {

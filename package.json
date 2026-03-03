@@ -19,7 +19,8 @@
     "@opensearch-project/opensearch": "^3.5.1",
     "@types/node": "^25.3.0",
     "bullmq": "^5.69.3",
-    "dotenv": "^17.3.1"
+    "dotenv": "^17.3.1",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "typescript": "^5.5.3"

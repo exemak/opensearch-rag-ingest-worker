@@ -21,7 +21,6 @@ const BDA_EXTENSIONS = new Set([
   'ppt',
   'pptx',
   'xls',
-  'xlsx',
   'jpg',
   'jpeg',
   'png',
@@ -30,7 +29,11 @@ const BDA_EXTENSIONS = new Set([
   'bmp',
 ]);
 
-export type ParseRoute = 'direct-text' | 'bda';
+const XLSX_LOCAL_EXTENSIONS = new Set([
+  'xlsx',
+]);
+
+export type ParseRoute = 'direct-text' | 'bda' | 'xlsx-local';
 
 export function extractFileExtension(key: string): string {
   const lastDotIndex = key.lastIndexOf('.');
@@ -44,6 +47,9 @@ export function chooseParseRouteByKey(key: string): ParseRoute {
   const ext = extractFileExtension(key);
   if (TEXT_EXTENSIONS.has(ext)) {
     return 'direct-text';
+  }
+  if (XLSX_LOCAL_EXTENSIONS.has(ext)) {
+    return 'xlsx-local';
   }
   if (BDA_EXTENSIONS.has(ext)) {
     return 'bda';

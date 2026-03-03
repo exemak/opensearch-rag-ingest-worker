@@ -1,5 +1,6 @@
 import { ingestTextToOpenSearch } from './service/ingest-chunks';
 import { parseWithBda } from './service/parse-with-bda';
+import { parseXlsxToMarkdown } from './service/parse-xlsx-to-md';
 import { optionalEnv } from './utils/env';
 import { normalizeAccessControl } from './utils/access-control';
 import { chooseParseRouteByKey } from './utils/file-routing';
@@ -20,6 +21,12 @@ type ParseResult =
   | {
     parser: 'direct-text';
     markdownText: string;
+  }
+  | {
+    parser: 'xlsx-local';
+    markdownText: string;
+    sheetCount: number;
+    rowCount: number;
   };
 
 function buildParsedMarkdownTarget(params: {
@@ -58,6 +65,25 @@ async function parseInputToMarkdown(params: {
     };
   }
 
+  if (parseRoute === 'xlsx-local') {
+    const xlsxResult = await parseXlsxToMarkdown({
+      inputs3bucket: params.inputs3bucket,
+      inputs3key: params.inputs3key,
+    });
+
+    logWithTimestamp(
+      'INGEST',
+      `XLSX parsed locally. sheets=${xlsxResult.sheetCount} rows=${xlsxResult.rowCount}`,
+    );
+
+    return {
+      parser: 'xlsx-local',
+      markdownText: xlsxResult.markdownText,
+      sheetCount: xlsxResult.sheetCount,
+      rowCount: xlsxResult.rowCount,
+    };
+  }
+
   const bdaResult = await parseWithBda({
     inputs3bucket: params.inputs3bucket,
     inputs3key: params.inputs3key,
@@ -79,7 +105,7 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
   accessControl?: Partial<AccessControl>;
 }): Promise<{
   knowledgeBaseId: string;
-  parser: 'bda' | 'direct-text';
+  parser: 'bda' | 'direct-text' | 'xlsx-local';
   parsedMarkdownS3Uri: string;
   invocationArn?: string;
   outputJsonS3Uri?: string;
