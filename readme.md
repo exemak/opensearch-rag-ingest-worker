@@ -48,6 +48,7 @@ OPENSEARCH_INDEX=knowledge_chunks
 BDA_PROJECT_ARN=arn:aws:bedrock:...
 BDA_PROFILE_ARN=arn:aws:bedrock:...
 BDA_RESULTS_TMP_DIR=s3://your-bucket/tmp/bda
+OPENSEARCH_INITIAL_ADMIN_PASSWORD=change-me-strong-password
 ```
 
 Optional:
