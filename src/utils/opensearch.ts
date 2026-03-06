@@ -4,6 +4,8 @@ import { getOpenSearchClient } from '../clients';
 import type { AccessControl, IngestedChunkDocument } from '../types';
 import { requireEnv } from './env';
 
+const MAX_BULK_CHUNKS = 800;
+
 export async function ensureIndexExists(params: {
   openSearchClient?: OpenSearchClient;
   indexName?: string;
@@ -62,32 +64,43 @@ export async function bulkIndexChunks(params: {
 }): Promise<void> {
   const openSearchClient = params.openSearchClient ?? getOpenSearchClient();
   const indexName = params.indexName ?? requireEnv('OPENSEARCH_INDEX');
-  const operations: Array<Record<string, unknown>> = [];
 
-  for (const chunkDocument of params.chunkDocuments) {
-    operations.push({
-      index: {
-        _index: indexName,
-        _id: chunkDocument.chunkId,
-      },
-    });
-    operations.push(chunkDocument);
-  }
-
-  const response = await openSearchClient.bulk({
-    refresh: true,
-    body: operations,
-  });
-
-  if (response.body?.errors) {
-    const items = response.body.items ?? [];
-    const failed = items.filter((item: any) => {
-      const operation = item.index ?? item.create ?? item.update ?? item.delete;
-      return operation?.error;
-    });
-    throw new Error(
-      `Bulk indexing failed: ${JSON.stringify(failed.slice(0, 3))}`,
+  for (
+    let startIndex = 0;
+    startIndex < params.chunkDocuments.length;
+    startIndex += MAX_BULK_CHUNKS
+  ) {
+    const operations: Array<Record<string, unknown>> = [];
+    const chunkBatch = params.chunkDocuments.slice(
+      startIndex,
+      startIndex + MAX_BULK_CHUNKS,
     );
+
+    for (const chunkDocument of chunkBatch) {
+      operations.push({
+        index: {
+          _index: indexName,
+          _id: chunkDocument.chunkId,
+        },
+      });
+      operations.push(chunkDocument);
+    }
+
+    const response = await openSearchClient.bulk({
+      refresh: true,
+      body: operations,
+    });
+
+    if (response.body?.errors) {
+      const items = response.body.items ?? [];
+      const failed = items.filter((item: any) => {
+        const operation = item.index ?? item.create ?? item.update ?? item.delete;
+        return operation?.error;
+      });
+      throw new Error(
+        `Bulk indexing failed: ${JSON.stringify(failed.slice(0, 3))}`,
+      );
+    }
   }
 }
 
