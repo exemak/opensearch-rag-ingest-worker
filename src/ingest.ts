@@ -14,9 +14,10 @@ type ParseResult =
   | {
     parser: 'bda';
     markdownText: string;
-    invocationArn: string;
+    invocationArn?: string;
     outputJsonS3Uri: string;
     segmentCount: number;
+    reusedExistingResult: boolean;
   }
   | {
     parser: 'direct-text';
@@ -95,6 +96,7 @@ async function parseInputToMarkdown(params: {
     invocationArn: bdaResult.invocationArn,
     outputJsonS3Uri: bdaResult.outputJsonS3Uri,
     segmentCount: bdaResult.segmentCount,
+    reusedExistingResult: bdaResult.reusedExistingResult,
   };
 }
 
@@ -106,6 +108,7 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
 }): Promise<{
   knowledgeBaseId: string;
   parser: 'bda' | 'direct-text' | 'xlsx-local';
+  reusedExistingParse: boolean;
   parsedMarkdownS3Uri: string;
   invocationArn?: string;
   outputJsonS3Uri?: string;
@@ -158,6 +161,8 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
   return {
     knowledgeBaseId,
     parser: parseResult.parser,
+    reusedExistingParse:
+      parseResult.parser === 'bda' ? parseResult.reusedExistingResult : false,
     parsedMarkdownS3Uri: parsedMarkdownTarget.s3Uri,
     invocationArn:
       parseResult.parser === 'bda' ? parseResult.invocationArn : undefined,

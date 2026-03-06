@@ -8,22 +8,204 @@ import { getBedrockDataAutomationRuntimeClient } from '../clients';
 import { collectStandardOutputResultS3Uris, extractPageFirstTextFromBdaOutput } from '../utils/bda';
 import { requireEnv } from '../utils/env';
 import { logWithTimestamp } from '../utils/logging';
-import { parseS3Uri, readJsonFromS3 } from '../utils/s3';
+import {
+  headS3Object,
+  listS3ObjectsByPrefix,
+  parseS3Uri,
+  readJsonFromS3,
+} from '../utils/s3';
 
 const FINAL_FAILURE_STATUSES = new Set<BedrockDataAutomationStatus>([
   'ServiceError',
   'ClientError',
 ]);
 
+type ResolvedBdaOutput = {
+  outputMetadataS3Uri: string;
+  outputJsonS3Uri: string;
+  combinedText: string;
+  segmentCount: number;
+};
+
 async function sleep(milliseconds: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function buildBdaOutputPrefix(params: {
+  tmpKeyPrefix: string;
+  sourceKey: string;
+}): string {
+  const normalizedTmpPrefix = params.tmpKeyPrefix.replace(/^\/+|\/+$/g, '');
+  const sourceKeyScoped = params.sourceKey.replace(/^\/+/, '');
+
+  return normalizedTmpPrefix
+    ? `${normalizedTmpPrefix}/${sourceKeyScoped}/`
+    : `${sourceKeyScoped}/`;
+}
+
+function isJobMetadataKey(keyName: string): boolean {
+  return /(^|\/)job_metadata\.json$/.test(keyName);
+}
+
+function sortByLastModifiedDesc<T extends { lastModified?: Date; keyName: string }>(
+  items: T[],
+): T[] {
+  return items.slice().sort((left, right) => {
+    const leftTime = left.lastModified?.getTime() ?? 0;
+    const rightTime = right.lastModified?.getTime() ?? 0;
+    if (rightTime !== leftTime) {
+      return rightTime - leftTime;
+    }
+    return right.keyName.localeCompare(left.keyName);
+  });
+}
+
+async function loadCombinedTextFromSegmentResultUris(
+  segmentResultS3Uris: string[],
+): Promise<{
+  combinedText: string;
+  outputJsonS3Uri: string;
+  segmentCount: number;
+}> {
+  if (segmentResultS3Uris.length === 0) {
+    throw new Error('BDA metadata does not contain any segment result URIs');
+  }
+
+  const segmentTexts: string[] = [];
+
+  for (let segmentIndex = 0; segmentIndex < segmentResultS3Uris.length; segmentIndex += 1) {
+    const segmentS3Uri = segmentResultS3Uris[segmentIndex];
+    const { bucketName: resultBucketName, keyPrefix: resultKeyName } =
+      parseS3Uri(segmentS3Uri);
+
+    const bdaOutput = await readJsonFromS3<BdaStandardOutput>({
+      bucketName: resultBucketName,
+      keyName: resultKeyName,
+    });
+
+    const extractedText = extractPageFirstTextFromBdaOutput(bdaOutput);
+
+    if (extractedText && extractedText.trim().length > 0) {
+      segmentTexts.push(extractedText);
+    }
+  }
+
+  const combinedText = segmentTexts.join('\n\n');
+  if (!combinedText || combinedText.trim().length < 20) {
+    throw new Error('BDA output does not contain usable text across segments');
+  }
+
+  return {
+    combinedText,
+    outputJsonS3Uri:
+      segmentResultS3Uris.length === 1
+        ? segmentResultS3Uris[0]
+        : 'multiple-segment-results',
+    segmentCount: segmentResultS3Uris.length,
+  };
+}
+
+async function loadBdaOutputFromMetadataS3Uri(
+  outputMetadataS3Uri: string,
+): Promise<ResolvedBdaOutput> {
+  const { bucketName: metadataBucketName, keyPrefix: metadataKeyName } =
+    parseS3Uri(outputMetadataS3Uri);
+
+  const jobMetadata = await readJsonFromS3<BdaJobMetadata>({
+    bucketName: metadataBucketName,
+    keyName: metadataKeyName,
+  });
+
+  const segmentResultS3Uris = collectStandardOutputResultS3Uris(jobMetadata);
+
+  if (segmentResultS3Uris.length === 0) {
+    throw new Error(
+      `job_metadata.json does not contain any standard_output_path: ${JSON.stringify(jobMetadata).slice(0, 400)}`,
+    );
+  }
+
+  const loadedOutput = await loadCombinedTextFromSegmentResultUris(
+    segmentResultS3Uris,
+  );
+
+  return {
+    outputMetadataS3Uri,
+    outputJsonS3Uri:
+      segmentResultS3Uris.length === 1
+        ? loadedOutput.outputJsonS3Uri
+        : outputMetadataS3Uri,
+    combinedText: loadedOutput.combinedText,
+    segmentCount: loadedOutput.segmentCount,
+  };
+}
+
+async function findReusableBdaOutput(params: {
+  sourceBucketName: string;
+  sourceKeyName: string;
+  tmpBucketName: string;
+  tmpKeyPrefix: string;
+}): Promise<ResolvedBdaOutput | null> {
+  const sourceObject = await headS3Object({
+    bucketName: params.sourceBucketName,
+    keyName: params.sourceKeyName,
+  });
+
+  if (!sourceObject.lastModified) {
+    logWithTimestamp(
+      'BDA',
+      `Source object has no LastModified. Skipping BDA result reuse for s3://${params.sourceBucketName}/${params.sourceKeyName}`,
+    );
+    return null;
+  }
+
+  const searchPrefix = buildBdaOutputPrefix({
+    tmpKeyPrefix: params.tmpKeyPrefix,
+    sourceKey: params.sourceKeyName,
+  });
+
+  const candidateObjects = await listS3ObjectsByPrefix({
+    bucketName: params.tmpBucketName,
+    keyPrefix: searchPrefix,
+  });
+
+  const metadataCandidates = sortByLastModifiedDesc(
+    candidateObjects.filter(
+      (object) =>
+        isJobMetadataKey(object.keyName) &&
+        !!object.lastModified &&
+        object.lastModified.getTime() >= sourceObject.lastModified!.getTime(),
+    ),
+  );
+
+  for (const candidate of metadataCandidates) {
+    const outputMetadataS3Uri = `s3://${params.tmpBucketName}/${candidate.keyName}`;
+
+    try {
+      const resolvedOutput = await loadBdaOutputFromMetadataS3Uri(
+        outputMetadataS3Uri,
+      );
+      logWithTimestamp(
+        'BDA',
+        `Reusing existing BDA output. source=s3://${params.sourceBucketName}/${params.sourceKeyName}, metadata=${outputMetadataS3Uri}, metadataLastModified=${candidate.lastModified?.toISOString() ?? 'unknown'}, sourceLastModified=${sourceObject.lastModified.toISOString()}`,
+      );
+      return resolvedOutput;
+    } catch (error) {
+      logWithTimestamp(
+        'BDA',
+        `Skipping stale or unreadable cached BDA output: ${outputMetadataS3Uri}. reason=${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  return null;
 }
 
 export async function parseWithBda(params: {
   inputs3bucket: string;
   inputs3key: string;
 }): Promise<{
-  invocationArn: string;
+  reusedExistingResult: boolean;
+  invocationArn?: string;
   outputMetadataS3Uri: string;
   outputJsonS3Uri: string;
   combinedText: string;
@@ -42,6 +224,23 @@ export async function parseWithBda(params: {
     parseS3Uri(bdaResultsTmpDir);
   if (!tmpBucketName) {
     throw new Error(`Invalid BDA_RESULTS_TMP_DIR: ${bdaResultsTmpDir}`);
+  }
+
+  const reusableOutput = await findReusableBdaOutput({
+    sourceBucketName: params.inputs3bucket,
+    sourceKeyName: params.inputs3key,
+    tmpBucketName,
+    tmpKeyPrefix,
+  });
+
+  if (reusableOutput) {
+    return {
+      reusedExistingResult: true,
+      outputMetadataS3Uri: reusableOutput.outputMetadataS3Uri,
+      outputJsonS3Uri: reusableOutput.outputJsonS3Uri,
+      combinedText: reusableOutput.combinedText,
+      segmentCount: reusableOutput.segmentCount,
+    };
   }
 
   const normalizedTmpPrefix = tmpKeyPrefix.replace(/^\/+|\/+$/g, '');
@@ -125,58 +324,19 @@ export async function parseWithBda(params: {
     );
   }
 
-  const { bucketName: metadataBucketName, keyPrefix: metadataKeyName } =
-    parseS3Uri(outputMetadataS3Uri);
-
-  const jobMetadata = await readJsonFromS3<BdaJobMetadata>({
-    bucketName: metadataBucketName,
-    keyName: metadataKeyName,
-  });
-
-  const segmentResultS3Uris = collectStandardOutputResultS3Uris(jobMetadata);
-
-  if (segmentResultS3Uris.length === 0) {
-    throw new Error(
-      `job_metadata.json does not contain any standard_output_path: ${JSON.stringify(jobMetadata).slice(0, 400)}`,
-    );
-  }
-
-  const segmentTexts: string[] = [];
-
-  for (let segmentIndex = 0; segmentIndex < segmentResultS3Uris.length; segmentIndex += 1) {
-    const segmentS3Uri = segmentResultS3Uris[segmentIndex];
-    const { bucketName: resultBucketName, keyPrefix: resultKeyName } =
-      parseS3Uri(segmentS3Uri);
-
-    const bdaOutput = await readJsonFromS3<BdaStandardOutput>({
-      bucketName: resultBucketName,
-      keyName: resultKeyName,
-    });
-
-    const extractedText = extractPageFirstTextFromBdaOutput(bdaOutput);
-
-    if (extractedText && extractedText.trim().length > 0) {
-      segmentTexts.push(extractedText);
-    }
-  }
-
-  const combinedText = segmentTexts.join('\n\n');
-
-  if (!combinedText || combinedText.trim().length < 20) {
-    throw new Error('BDA output does not contain usable text across segments');
-  }
+  const resolvedOutput = await loadBdaOutputFromMetadataS3Uri(
+    outputMetadataS3Uri,
+  );
 
   logWithTimestamp('BDA', `BDA parsing finished. invocationArn=${invocationArn}`);
   // logWithTimestamp('BDA', `Parsing result (text):\n${combinedText}`);
 
   return {
+    reusedExistingResult: false,
     invocationArn,
-    outputMetadataS3Uri,
-    outputJsonS3Uri:
-      segmentResultS3Uris.length === 1
-        ? segmentResultS3Uris[0]
-        : outputMetadataS3Uri,
-    combinedText,
-    segmentCount: segmentResultS3Uris.length,
+    outputMetadataS3Uri: resolvedOutput.outputMetadataS3Uri,
+    outputJsonS3Uri: resolvedOutput.outputJsonS3Uri,
+    combinedText: resolvedOutput.combinedText,
+    segmentCount: resolvedOutput.segmentCount,
   };
 }

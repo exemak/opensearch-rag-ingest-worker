@@ -1,4 +1,10 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 
 import { getS3Client } from '../clients';
 import type { S3Location } from '../types';
@@ -20,6 +26,13 @@ export function parseS3Uri(s3Uri: string): S3Location {
 
   return { bucketName, keyPrefix };
 }
+
+export type S3ObjectInfo = {
+  keyName: string;
+  lastModified?: Date;
+  size?: number;
+  eTag?: string;
+};
 
 async function streamToString(
   readableStream: AsyncIterable<Uint8Array> | any,
@@ -124,4 +137,64 @@ export async function writeTextToS3(params: {
       ContentType: params.contentType ?? 'text/markdown; charset=utf-8',
     }),
   );
+}
+
+export async function headS3Object(params: {
+  s3Client?: S3Client;
+  bucketName: string;
+  keyName: string;
+}): Promise<S3ObjectInfo> {
+  const s3Client = params.s3Client ?? getS3Client();
+  const response = await s3Client.send(
+    new HeadObjectCommand({
+      Bucket: params.bucketName,
+      Key: params.keyName,
+    }),
+  );
+
+  return {
+    keyName: params.keyName,
+    lastModified: response.LastModified,
+    size: response.ContentLength,
+    eTag: response.ETag,
+  };
+}
+
+export async function listS3ObjectsByPrefix(params: {
+  s3Client?: S3Client;
+  bucketName: string;
+  keyPrefix: string;
+}): Promise<S3ObjectInfo[]> {
+  const s3Client = params.s3Client ?? getS3Client();
+  const objects: S3ObjectInfo[] = [];
+  let continuationToken: string | undefined;
+
+  do {
+    const response = await s3Client.send(
+      new ListObjectsV2Command({
+        Bucket: params.bucketName,
+        Prefix: params.keyPrefix,
+        ContinuationToken: continuationToken,
+      }),
+    );
+
+    for (const object of response.Contents ?? []) {
+      if (!object.Key) {
+        continue;
+      }
+
+      objects.push({
+        keyName: object.Key,
+        lastModified: object.LastModified,
+        size: object.Size,
+        eTag: object.ETag,
+      });
+    }
+
+    continuationToken = response.IsTruncated
+      ? response.NextContinuationToken
+      : undefined;
+  } while (continuationToken);
+
+  return objects;
 }

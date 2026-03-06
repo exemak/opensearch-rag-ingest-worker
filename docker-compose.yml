@@ -99,9 +99,9 @@ services:
       - opensearch-net
 
   ingest-worker:
-#    build:
-#      context: .
-#      dockerfile: Dockerfile
+    build:
+      context: .
+      dockerfile: Dockerfile
     image: exemak/opensearch-ingest:v1.0
     container_name: ingest-worker
     restart: unless-stopped
