@@ -20,7 +20,6 @@ const BDA_EXTENSIONS = new Set([
   'docx',
   'ppt',
   'pptx',
-  'xls',
   'jpg',
   'jpeg',
   'png',
@@ -31,6 +30,7 @@ const BDA_EXTENSIONS = new Set([
 
 const XLSX_LOCAL_EXTENSIONS = new Set([
   'xlsx',
+  'xls',
 ]);
 
 export type ParseRoute = 'direct-text' | 'bda' | 'xlsx-local';
