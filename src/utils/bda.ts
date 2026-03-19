@@ -1,6 +1,30 @@
 import type { BdaJobMetadata, BdaStandardOutput } from '../types';
 import { normalizeBdaPageText } from './text';
 
+function collectImageTextParts(bdaOutput: BdaStandardOutput): string[] {
+  const parts: string[] = [];
+
+  const imageSummary = normalizeBdaPageText(
+    bdaOutput.image?.summary?.trim() ?? '',
+  );
+  if (imageSummary.length > 0) {
+    parts.push(imageSummary);
+  }
+
+  for (const textLine of bdaOutput.image?.text_lines ?? []) {
+    const normalizedLine = normalizeBdaPageText(textLine.text?.trim() ?? '');
+    if (normalizedLine.length === 0) {
+      continue;
+    }
+    if (parts.includes(normalizedLine)) {
+      continue;
+    }
+    parts.push(normalizedLine);
+  }
+
+  return parts;
+}
+
 export function extractPageFirstTextFromBdaOutput(
   bdaOutput: BdaStandardOutput,
 ): string {
@@ -21,7 +45,16 @@ export function extractPageFirstTextFromBdaOutput(
     return normalizeBdaPageText(fallbackMarkdown);
 
   const fallbackText = bdaOutput.document?.representation?.text?.trim() ?? '';
-  return normalizeBdaPageText(fallbackText);
+  if (fallbackText.length > 0) {
+    return normalizeBdaPageText(fallbackText);
+  }
+
+  const imageTextParts = collectImageTextParts(bdaOutput);
+  if (imageTextParts.length > 0) {
+    return imageTextParts.join('\n\n');
+  }
+
+  return '';
 }
 
 export function collectStandardOutputResultS3Uris(

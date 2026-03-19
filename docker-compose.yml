@@ -20,10 +20,9 @@ services:
     environment:
       - cluster.name=opensearch-cluster
       - node.name=opensearch-node1
-      - discovery.seed_hosts=opensearch-node1,opensearch-node2
-      - cluster.initial_cluster_manager_nodes=opensearch-node1,opensearch-node2
+      - discovery.type=single-node
       - bootstrap.memory_lock=true
-      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - OPENSEARCH_JAVA_OPTS=-Xms2g -Xmx2g
       - OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_INITIAL_ADMIN_PASSWORD}
       - plugins.security.disabled=true
       - http.cors.enabled=true
@@ -46,35 +45,6 @@ services:
     networks:
       - opensearch-net
 
-  opensearch-node2:
-    image: opensearchproject/opensearch:3
-    container_name: opensearch-node2
-    restart: unless-stopped
-    environment:
-      - cluster.name=opensearch-cluster
-      - node.name=opensearch-node2
-      - discovery.seed_hosts=opensearch-node1,opensearch-node2
-      - cluster.initial_cluster_manager_nodes=opensearch-node1,opensearch-node2
-      - bootstrap.memory_lock=true
-      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
-      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_INITIAL_ADMIN_PASSWORD}
-      - plugins.security.disabled=true
-      - http.cors.enabled=true
-      - http.cors.allow-origin=/https?:\/\/(localhost|127\.0\.0\.1):1358/
-      - http.cors.allow-methods=OPTIONS,HEAD,GET,POST,PUT,DELETE
-      - http.cors.allow-headers=X-Requested-With,X-Auth-Token,Content-Type,Content-Length,Authorization
-      - http.cors.allow-credentials=false
-    ulimits:
-      memlock:
-        soft: -1
-        hard: -1
-      nofile:
-        soft: 65536
-        hard: 65536
-    volumes:
-      - opensearch-data2:/usr/share/opensearch/data
-    networks:
-      - opensearch-net
 
   opensearch-dashboards:
     image: opensearchproject/opensearch-dashboards:3
@@ -102,7 +72,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: exemak/opensearch-ingest:v1.0
+#    image: exemak/opensearch-ingest:v1.1
     container_name: ingest-worker
     restart: unless-stopped
     depends_on:
@@ -133,9 +103,36 @@ services:
     networks:
       - opensearch-net
 
+#  marker-worker:
+#    build:
+#      context: .
+#      dockerfile: marker-worker/Dockerfile
+#    container_name: marker-worker
+#    restart: unless-stopped
+#    environment:
+#      AWS_REGION: ${AWS_REGION}
+#      MARKER_QUEUE_WORKERS: ${MARKER_QUEUE_WORKERS:-1}
+#      MARKER_JOB_TTL_SECONDS: ${MARKER_JOB_TTL_SECONDS:-86400}
+#      MARKER_TIMEOUT_SECONDS: ${MARKER_TIMEOUT_SECONDS:-3600}
+#      TORCH_DEVICE: ${TORCH_DEVICE:-cpu}
+#      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+#      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+#      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+#    ports:
+#      - "8001:8001"
+#    volumes:
+#      - marker-model-cache:/models/huggingface
+#    healthcheck:
+#      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=5)"]
+#      interval: 15s
+#      timeout: 5s
+#      retries: 10
+#    networks:
+#      - opensearch-net
+
 volumes:
   opensearch-data1:
-  opensearch-data2:
+#  marker-model-cache:
 
 networks:
   opensearch-net:

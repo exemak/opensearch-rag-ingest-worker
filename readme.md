@@ -2,6 +2,8 @@
 
 This service parses files from S3, stores canonical parsed Markdown back to S3, chunks and embeds content, and indexes chunks into OpenSearch.
 
+The repository also includes a standalone Python `marker-worker` service under [`marker-worker`](./marker-worker) that can parse documents with the `marker` project and cache parse artifacts in S3.
+
 It supports queue operations:
 - `ingest`
 - `delete`
@@ -37,6 +39,8 @@ Docker Compose:
 docker compose up --build -d
 ```
 
+`marker-worker` will be available on `http://localhost:8001`.
+
 ## Environment Variables
 
 Required:
@@ -64,4 +68,8 @@ INGEST_WORKER_CONCURRENCY=2       # default
 INGEST_JOB_ATTEMPTS=3             # default
 INGEST_JOB_BACKOFF_MS=5000        # default
 KNOWLEDGE_BASE_ID=main            # default for CLI if not passed as arg
+MARKER_QUEUE_WORKERS=1
+MARKER_JOB_TTL_SECONDS=86400
+MARKER_TIMEOUT_SECONDS=3600
+TORCH_DEVICE=cpu
 ```

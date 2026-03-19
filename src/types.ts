@@ -23,6 +23,7 @@ export type BdaJobMetadata = {
 
 export type BdaStandardOutput = {
   metadata?: {
+    semantic_modality?: string;
     s3_bucket?: string;
     s3_key?: string;
     file_type?: string;
@@ -40,6 +41,14 @@ export type BdaStandardOutput = {
     page_index?: number;
     representation?: { markdown?: string; text?: string };
   }>;
+  image?: {
+    summary?: string;
+    text_lines?: Array<{
+      id?: string;
+      text?: string;
+      confidence?: number;
+    }>;
+  };
 };
 
 export type IngestedChunkDocument = {
