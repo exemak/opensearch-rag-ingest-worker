@@ -1,5 +1,67 @@
+import { createHash } from 'crypto';
+
 import type { BdaJobMetadata, BdaStandardOutput } from '../types';
 import { normalizeBdaPageText } from './text';
+
+const BDA_S3_URI_REGEX =
+  /^s3:\/\/[a-z0-9][.\-a-z0-9]{1,61}[a-z0-9](\/[^\x00-\x1F\x7F\{^}%`\]">\[~<#|]*)?$/;
+
+function normalizeTmpPrefix(prefix: string): string {
+  return prefix.replace(/^\/+|\/+$/g, '');
+}
+
+function sanitizeBdaPathSegment(value: string): string {
+  return value.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[_\. -]+|[_\. -]+$/g, '');
+}
+
+function splitFileName(fileName: string): { stem: string; extension: string } {
+  const extensionIndex = fileName.lastIndexOf('.');
+  if (extensionIndex <= 0 || extensionIndex === fileName.length - 1) {
+    return { stem: fileName, extension: '' };
+  }
+
+  return {
+    stem: fileName.slice(0, extensionIndex),
+    extension: fileName.slice(extensionIndex + 1),
+  };
+}
+
+export function isBdaCompatibleS3Uri(s3Uri: string): boolean {
+  return BDA_S3_URI_REGEX.test(s3Uri);
+}
+
+export function buildBdaSafeStagingLocation(params: {
+  tmpKeyPrefix: string;
+  sourceBucketName: string;
+  sourceKeyName: string;
+}): {
+  stagedInputKey: string;
+  outputBaseKey: string;
+  sourceHash: string;
+} {
+  const normalizedPrefix = normalizeTmpPrefix(params.tmpKeyPrefix);
+  const sourceHash = createHash('sha256')
+    .update(`s3://${params.sourceBucketName}/${params.sourceKeyName}`)
+    .digest('hex')
+    .slice(0, 24);
+  const originalFileName =
+    params.sourceKeyName.split('/').filter(Boolean).pop() ?? 'document';
+  const { stem, extension } = splitFileName(originalFileName);
+  const safeStem = sanitizeBdaPathSegment(stem).slice(0, 80) || 'document';
+  const safeExtension = sanitizeBdaPathSegment(extension).slice(0, 20);
+  const safeFileName = safeExtension
+    ? `${safeStem}.${safeExtension}`
+    : safeStem;
+  const basePrefix = normalizedPrefix
+    ? `${normalizedPrefix}/__bda_safe/${sourceHash}`
+    : `__bda_safe/${sourceHash}`;
+
+  return {
+    stagedInputKey: `${basePrefix}/input/${safeFileName}`,
+    outputBaseKey: `${basePrefix}/output`,
+    sourceHash,
+  };
+}
 
 function collectImageTextParts(bdaOutput: BdaStandardOutput): string[] {
   const parts: string[] = [];

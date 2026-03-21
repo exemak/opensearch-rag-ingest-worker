@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
@@ -135,6 +136,35 @@ export async function writeTextToS3(params: {
       Key: params.keyName,
       Body: params.bodyText,
       ContentType: params.contentType ?? 'text/markdown; charset=utf-8',
+    }),
+  );
+}
+
+function encodeCopySource(bucketName: string, keyName: string): string {
+  const encodedKey = keyName
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+
+  return `${bucketName}/${encodedKey}`;
+}
+
+export async function copyS3Object(params: {
+  s3Client?: S3Client;
+  sourceBucketName: string;
+  sourceKeyName: string;
+  destinationBucketName: string;
+  destinationKeyName: string;
+}): Promise<void> {
+  const s3Client = params.s3Client ?? getS3Client();
+  await s3Client.send(
+    new CopyObjectCommand({
+      Bucket: params.destinationBucketName,
+      Key: params.destinationKeyName,
+      CopySource: encodeCopySource(
+        params.sourceBucketName,
+        params.sourceKeyName,
+      ),
     }),
   );
 }

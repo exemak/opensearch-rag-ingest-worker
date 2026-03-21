@@ -5,10 +5,16 @@ import {
 
 import type { BdaJobMetadata, BdaStandardOutput, BedrockDataAutomationStatus } from '../types';
 import { getBedrockDataAutomationRuntimeClient } from '../clients';
-import { collectStandardOutputResultS3Uris, extractPageFirstTextFromBdaOutput } from '../utils/bda';
+import {
+  buildBdaSafeStagingLocation,
+  collectStandardOutputResultS3Uris,
+  extractPageFirstTextFromBdaOutput,
+  isBdaCompatibleS3Uri,
+} from '../utils/bda';
 import { requireEnv } from '../utils/env';
 import { logWithTimestamp } from '../utils/logging';
 import {
+  copyS3Object,
   headS3Object,
   listS3ObjectsByPrefix,
   parseS3Uri,
@@ -31,7 +37,7 @@ async function sleep(milliseconds: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-function buildBdaOutputPrefix(params: {
+function buildBdaOutputBaseKey(params: {
   tmpKeyPrefix: string;
   sourceKey: string;
 }): string {
@@ -39,8 +45,8 @@ function buildBdaOutputPrefix(params: {
   const sourceKeyScoped = params.sourceKey.replace(/^\/+/, '');
 
   return normalizedTmpPrefix
-    ? `${normalizedTmpPrefix}/${sourceKeyScoped}/`
-    : `${sourceKeyScoped}/`;
+    ? `${normalizedTmpPrefix}/${sourceKeyScoped}`
+    : sourceKeyScoped;
 }
 
 function isJobMetadataKey(keyName: string): boolean {
@@ -143,7 +149,7 @@ async function findReusableBdaOutput(params: {
   sourceBucketName: string;
   sourceKeyName: string;
   tmpBucketName: string;
-  tmpKeyPrefix: string;
+  outputSearchPrefix: string;
 }): Promise<ResolvedBdaOutput | null> {
   const sourceObject = await headS3Object({
     bucketName: params.sourceBucketName,
@@ -158,14 +164,9 @@ async function findReusableBdaOutput(params: {
     return null;
   }
 
-  const searchPrefix = buildBdaOutputPrefix({
-    tmpKeyPrefix: params.tmpKeyPrefix,
-    sourceKey: params.sourceKeyName,
-  });
-
   const candidateObjects = await listS3ObjectsByPrefix({
     bucketName: params.tmpBucketName,
-    keyPrefix: searchPrefix,
+    keyPrefix: params.outputSearchPrefix,
   });
 
   const metadataCandidates = sortByLastModifiedDesc(
@@ -219,18 +220,33 @@ export async function parseWithBda(params: {
   const bedrockDataAutomationRuntimeClient =
     getBedrockDataAutomationRuntimeClient();
 
-  const inputS3Uri = `s3://${params.inputs3bucket}/${params.inputs3key}`;
+  const sourceInputS3Uri = `s3://${params.inputs3bucket}/${params.inputs3key}`;
   const { bucketName: tmpBucketName, keyPrefix: tmpKeyPrefix } =
     parseS3Uri(bdaResultsTmpDir);
   if (!tmpBucketName) {
     throw new Error(`Invalid BDA_RESULTS_TMP_DIR: ${bdaResultsTmpDir}`);
   }
 
+  const requiresSafeStaging = !isBdaCompatibleS3Uri(sourceInputS3Uri);
+  const safeStagingLocation = requiresSafeStaging
+    ? buildBdaSafeStagingLocation({
+        tmpKeyPrefix,
+        sourceBucketName: params.inputs3bucket,
+        sourceKeyName: params.inputs3key,
+      })
+    : null;
+  const outputBaseKey = safeStagingLocation
+    ? safeStagingLocation.outputBaseKey
+    : buildBdaOutputBaseKey({
+        tmpKeyPrefix,
+        sourceKey: params.inputs3key,
+      });
+
   const reusableOutput = await findReusableBdaOutput({
     sourceBucketName: params.inputs3bucket,
     sourceKeyName: params.inputs3key,
     tmpBucketName,
-    tmpKeyPrefix,
+    outputSearchPrefix: `${outputBaseKey}/`,
   });
 
   if (reusableOutput) {
@@ -243,17 +259,29 @@ export async function parseWithBda(params: {
     };
   }
 
-  const normalizedTmpPrefix = tmpKeyPrefix.replace(/^\/+|\/+$/g, '');
-  const sourceKeyScoped = params.inputs3key.replace(/^\/+/, '');
+  let inputS3Uri = sourceInputS3Uri;
+  if (safeStagingLocation) {
+    const stagedInputS3Uri = `s3://${tmpBucketName}/${safeStagingLocation.stagedInputKey}`;
+    logWithTimestamp(
+      'BDA',
+      `Source URI is incompatible with BDA validation. Staging input copy. source=${sourceInputS3Uri}, staged=${stagedInputS3Uri}, sourceHash=${safeStagingLocation.sourceHash}`,
+    );
+    await copyS3Object({
+      sourceBucketName: params.inputs3bucket,
+      sourceKeyName: params.inputs3key,
+      destinationBucketName: tmpBucketName,
+      destinationKeyName: safeStagingLocation.stagedInputKey,
+    });
+    inputS3Uri = stagedInputS3Uri;
+  }
+
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const outputKey = normalizedTmpPrefix
-    ? `${normalizedTmpPrefix}/${sourceKeyScoped}/${timestamp}`
-    : `${sourceKeyScoped}/${timestamp}`;
+  const outputKey = `${outputBaseKey}/${timestamp}`;
   const outputS3Uri = `s3://${tmpBucketName}/${outputKey}`;
 
   logWithTimestamp(
     'BDA',
-    `BDA parsing started. input=${inputS3Uri}, output=${outputS3Uri}`,
+    `BDA parsing started. source=${sourceInputS3Uri}, input=${inputS3Uri}, output=${outputS3Uri}`,
   );
 
   const invokeResponse = await bedrockDataAutomationRuntimeClient.send(
