@@ -1,5 +1,6 @@
 import { ingestTextToOpenSearch } from './service/ingest-chunks';
 import { parseWithBda } from './service/parse-with-bda';
+import { parseWithMarkerServer } from './service/parse-with-marker-server';
 import { parseXlsxToMarkdown } from './service/parse-xlsx-to-md';
 import { optionalEnv } from './utils/env';
 import { normalizeAccessControl } from './utils/access-control';
@@ -8,7 +9,7 @@ import { createDocumentIdFromStableSource } from './utils/ids';
 import { logWithTimestamp } from './utils/logging';
 import { readTextFromS3, writeTextToS3 } from './utils/s3';
 import { prepareTextForChunking } from './utils/text';
-import type { AccessControl } from './types';
+import type { AccessControl, DocumentParseStrategy } from './types';
 
 type ParseResult =
   | {
@@ -20,6 +21,12 @@ type ParseResult =
     reusedExistingResult: boolean;
   }
   | {
+    parser: 'marker-server';
+    markdownText: string;
+    jobId: string;
+    imageCount: number;
+  }
+  | {
     parser: 'direct-text';
     markdownText: string;
   }
@@ -29,6 +36,19 @@ type ParseResult =
     sheetCount: number;
     rowCount: number;
   };
+
+function resolveDocumentParseStrategy(): DocumentParseStrategy {
+  const configuredStrategy = optionalEnv('DOCUMENT_PARSE_STRATEGY') ?? 'bda';
+  if (
+    configuredStrategy !== 'bda' &&
+    configuredStrategy !== 'moterra-marker-server'
+  ) {
+    throw new Error(
+      `Unsupported DOCUMENT_PARSE_STRATEGY: ${configuredStrategy}. Expected "bda" or "moterra-marker-server".`,
+    );
+  }
+  return configuredStrategy;
+}
 
 function buildParsedMarkdownTarget(params: {
   sourceBucket: string;
@@ -85,6 +105,31 @@ async function parseInputToMarkdown(params: {
     };
   }
 
+  const documentParseStrategy = resolveDocumentParseStrategy();
+  logWithTimestamp(
+    'INGEST',
+    `Selected document parse strategy: ${documentParseStrategy}`,
+  );
+
+  if (documentParseStrategy === 'moterra-marker-server') {
+    const markerResult = await parseWithMarkerServer({
+      inputs3bucket: params.inputs3bucket,
+      inputs3key: params.inputs3key,
+    });
+
+    logWithTimestamp(
+      'INGEST',
+      `Marker parsed document. jobId=${markerResult.jobId} images=${markerResult.imageCount}`,
+    );
+
+    return {
+      parser: 'marker-server',
+      markdownText: markerResult.markdownText,
+      jobId: markerResult.jobId,
+      imageCount: markerResult.imageCount,
+    };
+  }
+
   const bdaResult = await parseWithBda({
     inputs3bucket: params.inputs3bucket,
     inputs3key: params.inputs3key,
@@ -100,18 +145,20 @@ async function parseInputToMarkdown(params: {
   };
 }
 
-export async function parseViaBdaAndIngestToOpenSearch(params: {
+export async function parseAndIngestToOpenSearch(params: {
   inputs3bucket: string;
   inputs3key: string;
   knowledgeBaseId?: string;
   accessControl?: Partial<AccessControl>;
 }): Promise<{
   knowledgeBaseId: string;
-  parser: 'bda' | 'direct-text' | 'xlsx-local';
+  parser: 'bda' | 'marker-server' | 'direct-text' | 'xlsx-local';
   reusedExistingParse: boolean;
   parsedMarkdownS3Uri: string;
   invocationArn?: string;
   outputJsonS3Uri?: string;
+  markerJobId?: string;
+  imageCount?: number;
   documentId: string;
   indexedChunks: number;
   embeddingDimension: number;
@@ -168,6 +215,10 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
       parseResult.parser === 'bda' ? parseResult.invocationArn : undefined,
     outputJsonS3Uri:
       parseResult.parser === 'bda' ? parseResult.outputJsonS3Uri : undefined,
+    markerJobId:
+      parseResult.parser === 'marker-server' ? parseResult.jobId : undefined,
+    imageCount:
+      parseResult.parser === 'marker-server' ? parseResult.imageCount : undefined,
     documentId,
     indexedChunks: ingestResult.indexedChunks,
     embeddingDimension: ingestResult.embeddingDimension,
@@ -175,3 +226,5 @@ export async function parseViaBdaAndIngestToOpenSearch(params: {
       parseResult.parser === 'bda' ? parseResult.segmentCount : undefined,
   };
 }
+
+export const parseViaBdaAndIngestToOpenSearch = parseAndIngestToOpenSearch;

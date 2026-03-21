@@ -2,6 +2,10 @@
 
 This service parses files from S3, stores canonical parsed Markdown back to S3, chunks and embeds content, and indexes chunks into OpenSearch.
 
+For document-style inputs, the parser backend is selected by `DOCUMENT_PARSE_STRATEGY`:
+- `bda` uses Amazon Bedrock Data Automation.
+- `moterra-marker-server` uses the external Marker HTTP service and replaces Marker markdown image references with Claude-generated text descriptions inline.
+
 The repository also includes a standalone Python `marker-worker` service under [`marker-worker`](./marker-worker) that can parse documents with the `marker` project and cache parse artifacts in S3.
 
 It supports queue operations:
@@ -49,9 +53,27 @@ Required:
 AWS_REGION=eu-central-1
 OPENSEARCH_URL=http://localhost:9200
 OPENSEARCH_INDEX=knowledge_chunks
+DOCUMENT_PARSE_STRATEGY=bda
+```
+
+Required when `DOCUMENT_PARSE_STRATEGY=bda`:
+
+```env
 BDA_PROJECT_ARN=arn:aws:bedrock:...
 BDA_PROFILE_ARN=arn:aws:bedrock:...
 BDA_RESULTS_TMP_DIR=s3://your-bucket/tmp/bda
+```
+
+Required when `DOCUMENT_PARSE_STRATEGY=moterra-marker-server`:
+
+```env
+MOTERRA_MARKER_SERVER_URL=http://localhost:8000
+BEDROCK_IMAGE_DESCRIPTION_MODEL_ID=eu.anthropic.claude-sonnet-4-6
+```
+
+Always required for local OpenSearch docker setup:
+
+```env
 OPENSEARCH_INITIAL_ADMIN_PASSWORD=change-me-strong-password
 ```
 
@@ -62,6 +84,8 @@ PARSED_MD_S3_BUCKET=              # default: source bucket
 PARSED_MD_S3_PREFIX=              # default: empty
 BEDROCK_EMBEDDING_MODEL_ID=       # default: amazon.titan-embed-text-v2:0
 EMBEDDING_CONCURRENCY=30          # default: 30
+MOTERRA_MARKER_SERVER_POLL_INTERVAL_MS=3000
+MOTERRA_MARKER_SERVER_TIMEOUT_MS=1800000
 REDIS_URL=redis://127.0.0.1:6379  # default
 INGEST_QUEUE_NAME=ingest-jobs     # default
 INGEST_WORKER_CONCURRENCY=2       # default
@@ -73,3 +97,14 @@ MARKER_JOB_TTL_SECONDS=86400
 MARKER_TIMEOUT_SECONDS=3600
 TORCH_DEVICE=cpu
 ```
+
+## Marker Strategy Notes
+
+When `DOCUMENT_PARSE_STRATEGY=moterra-marker-server`, ingest does the following:
+- uploads the source file to `POST /jobs`
+- polls `GET /jobs/{job_id}` until completion
+- downloads `GET /jobs/{job_id}/markdown`
+- downloads extracted images locally into a temporary directory
+- sends those images to Claude in Bedrock for text descriptions
+- replaces markdown image links like `![](_page_0_Picture_1.jpeg)` inline with `[Image description: ...]`
+- deletes the temporary local image files

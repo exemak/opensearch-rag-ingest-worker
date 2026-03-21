@@ -2,7 +2,7 @@ import 'dotenv/config';
 
 import { Worker } from 'bullmq';
 
-import { parseViaBdaAndIngestToOpenSearch } from './src/ingest';
+import { parseAndIngestToOpenSearch } from './src/ingest';
 import {
   deleteDocumentBySource,
   moveDocumentBetweenKnowledgeBases,
@@ -60,7 +60,7 @@ async function main(): Promise<void> {
 
           if (job.data.kind === 'ingest') {
             const knowledgeBaseId = job.data.knowledgeBaseId?.trim() || 'main';
-            const operationResult = await parseViaBdaAndIngestToOpenSearch({
+            const operationResult = await parseAndIngestToOpenSearch({
               inputs3bucket: inputBucketName,
               inputs3key: inputObjectKey,
               knowledgeBaseId,

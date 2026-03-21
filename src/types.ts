@@ -9,6 +9,8 @@ export type AccessControl = {
   allowedUsers: string[];
 };
 
+export type DocumentParseStrategy = 'bda' | 'moterra-marker-server';
+
 export type BdaJobMetadata = {
   job_id?: string;
   job_status?: string;
@@ -49,6 +51,48 @@ export type BdaStandardOutput = {
       confidence?: number;
     }>;
   };
+};
+
+export type MarkerServerJobStatus =
+  | 'queued'
+  | 'processing'
+  | 'completed'
+  | 'failed'
+  | 'expired';
+
+export type MarkerServerArtifact = {
+  artifact_name: string;
+  path: string;
+  size_bytes?: number;
+};
+
+export type MarkerServerImageArtifact = MarkerServerArtifact & {
+  name: string;
+};
+
+export type MarkerServerManifest = {
+  source?: {
+    filename?: string;
+    size_bytes?: number;
+  };
+  markdown?: MarkerServerArtifact;
+  images?: MarkerServerImageArtifact[];
+  device?: {
+    device_mode?: string;
+    cuda_available?: boolean;
+    device_name?: string;
+  };
+};
+
+export type MarkerServerJobView = {
+  job_id: string;
+  status: MarkerServerJobStatus;
+  created_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  expires_at?: string | null;
+  error?: string | null;
+  manifest?: MarkerServerManifest | null;
 };
 
 export type IngestedChunkDocument = {

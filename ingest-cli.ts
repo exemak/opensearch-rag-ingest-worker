@@ -1,6 +1,6 @@
 import 'dotenv/config';
 
-import { parseViaBdaAndIngestToOpenSearch } from './src/ingest';
+import { parseAndIngestToOpenSearch } from './src/ingest';
 import { logWithTimestamp } from './src/utils/logging';
 import { parseS3Uri } from './src/utils/s3';
 
@@ -34,7 +34,7 @@ async function main(): Promise<void> {
     throw new Error(`Input S3 URI must include object key: ${inputS3Uri}`);
   }
 
-  const result = await parseViaBdaAndIngestToOpenSearch({
+  const result = await parseAndIngestToOpenSearch({
     inputs3bucket: inputBucketName,
     inputs3key: inputObjectKey,
     knowledgeBaseId,

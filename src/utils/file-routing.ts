@@ -14,7 +14,7 @@ const TEXT_EXTENSIONS = new Set([
   'log',
 ]);
 
-const BDA_EXTENSIONS = new Set([
+const DOCUMENT_PARSER_EXTENSIONS = new Set([
   'pdf',
   'doc',
   'docx',
@@ -33,7 +33,7 @@ const XLSX_LOCAL_EXTENSIONS = new Set([
   'xls',
 ]);
 
-export type ParseRoute = 'direct-text' | 'bda' | 'xlsx-local';
+export type ParseRoute = 'direct-text' | 'document-parser' | 'xlsx-local';
 
 export function extractFileExtension(key: string): string {
   const lastDotIndex = key.lastIndexOf('.');
@@ -51,8 +51,8 @@ export function chooseParseRouteByKey(key: string): ParseRoute {
   if (XLSX_LOCAL_EXTENSIONS.has(ext)) {
     return 'xlsx-local';
   }
-  if (BDA_EXTENSIONS.has(ext)) {
-    return 'bda';
+  if (DOCUMENT_PARSER_EXTENSIONS.has(ext)) {
+    return 'document-parser';
   }
 
   throw new Error(
