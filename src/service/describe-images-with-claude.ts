@@ -23,6 +23,12 @@ type NovaMessageResponse = {
   };
 };
 
+const DEFAULT_IMAGE_DESCRIPTION_SYSTEM_PROMPT =
+  'You are processing an extracted image from a document for search indexing. Return plain text only. Priorities, in order: 1. Transcribe any clearly visible text exactly when possible. 2. Describe the document element shown in the image, such as photo, signature, stamp, logo, chart, table, screenshot, diagram, scan, seal, form field, or illustration. 3. Mention important retrieval details such as names, numbers, dates, headings, labels, measurements, product names, addresses, and branding when they are visible. 4. If the image is mostly decorative or low-information, say that briefly. Keep the result concise but specific. Do not invent details that are not visible. If text is partially unreadable, say so.';
+
+const DEFAULT_IMAGE_DESCRIPTION_USER_PROMPT =
+  'Produce a concise search-oriented description of this image. If visible text exists, include it in the output. If the image is a document fragment, mention where it appears to fit in the document. Do not use markdown.';
+
 function isAmazonNovaModel(modelId: string): boolean {
   return /^(?:[a-z0-9-]+\.)?amazon\.nova/.test(modelId);
 }
@@ -93,6 +99,8 @@ function extractTextFromNovaResponse(responseText: string): string {
 function buildAnthropicRequestBody(params: {
   fileName: string;
   imageBytes: Buffer;
+  systemPrompt: string;
+  userPrompt: string;
 }): string {
   const mediaType = resolveAnthropicMediaType(params.fileName);
 
@@ -100,8 +108,7 @@ function buildAnthropicRequestBody(params: {
     anthropic_version: 'bedrock-2023-05-31',
     max_tokens: 300,
     temperature: 0,
-    system:
-      'You describe extracted document images for search indexing. Return plain text only. Focus on visible text, layout, charts, tables, stamps, signatures, logos, and any document-specific visual details.',
+    system: params.systemPrompt,
     messages: [
       {
         role: 'user',
@@ -116,8 +123,7 @@ function buildAnthropicRequestBody(params: {
           },
           {
             type: 'text',
-            text:
-              'Describe this document image in 1-3 sentences. Include visible text and important visual details. Do not use markdown.',
+            text: params.userPrompt,
           },
         ],
       },
@@ -128,14 +134,15 @@ function buildAnthropicRequestBody(params: {
 function buildNovaRequestBody(params: {
   fileName: string;
   imageBytes: Buffer;
+  systemPrompt: string;
+  userPrompt: string;
 }): string {
   const imageFormat = resolveNovaImageFormat(params.fileName);
 
   return JSON.stringify({
     system: [
       {
-        text:
-          'You describe extracted document images for search indexing. Return plain text only. Focus on visible text, layout, charts, tables, stamps, signatures, logos, and any document-specific visual details.',
+        text: params.systemPrompt,
       },
     ],
     messages: [
@@ -151,8 +158,7 @@ function buildNovaRequestBody(params: {
             },
           },
           {
-            text:
-              'Describe this document image in 1-3 sentences. Include visible text and important visual details. Do not use markdown.',
+            text: params.userPrompt,
           },
         ],
       },
@@ -171,8 +177,16 @@ export async function describeImageWithClaude(params: {
   const modelId = requireEnv('BEDROCK_IMAGE_DESCRIPTION_MODEL_ID');
   const bedrockRuntimeClient = getBedrockRuntimeClient();
   const requestBody = isAmazonNovaModel(modelId)
-    ? buildNovaRequestBody(params)
-    : buildAnthropicRequestBody(params);
+    ? buildNovaRequestBody({
+        ...params,
+        systemPrompt: DEFAULT_IMAGE_DESCRIPTION_SYSTEM_PROMPT,
+        userPrompt: DEFAULT_IMAGE_DESCRIPTION_USER_PROMPT,
+      })
+    : buildAnthropicRequestBody({
+        ...params,
+        systemPrompt: DEFAULT_IMAGE_DESCRIPTION_SYSTEM_PROMPT,
+        userPrompt: DEFAULT_IMAGE_DESCRIPTION_USER_PROMPT,
+      });
 
   logWithTimestamp(
     'MARKER',

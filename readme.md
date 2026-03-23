@@ -6,6 +6,8 @@ For document-style inputs, the parser backend is selected by `DOCUMENT_PARSE_STR
 - `bda` uses Amazon Bedrock Data Automation.
 - `moterra-marker-server` uses the external Marker HTTP service and replaces Marker markdown image references with Claude-generated text descriptions inline.
 
+For standalone image inputs (`png`, `jpg`, `jpeg`, `gif`, `webp`), ingest bypasses both BDA and Marker and generates the markdown directly from the multimodal image-description model.
+
 The repository also includes a standalone Python `marker-worker` service under [`marker-worker`](./marker-worker) that can parse documents with the `marker` project and cache parse artifacts in S3.
 
 It supports queue operations:
@@ -68,7 +70,7 @@ Required when `DOCUMENT_PARSE_STRATEGY=moterra-marker-server`:
 
 ```env
 MOTERRA_MARKER_SERVER_URL=http://localhost:8000
-BEDROCK_IMAGE_DESCRIPTION_MODEL_ID=eu.anthropic.claude-sonnet-4-6
+BEDROCK_IMAGE_DESCRIPTION_MODEL_ID=eu.amazon.nova-2-lite-v1:0
 ```
 
 Always required for local OpenSearch docker setup:
@@ -105,6 +107,8 @@ When `DOCUMENT_PARSE_STRATEGY=moterra-marker-server`, ingest does the following:
 - polls `GET /jobs/{job_id}` until completion
 - downloads `GET /jobs/{job_id}/markdown`
 - downloads extracted images locally into a temporary directory
-- sends those images to Claude in Bedrock for text descriptions
+- sends those images to the configured multimodal model in Bedrock for text descriptions
 - replaces markdown image links like `![](_page_0_Picture_1.jpeg)` inline with `[Image description: ...]`
 - deletes the temporary local image files
+
+Direct standalone image uploads do not use this flow; they are described directly with the configured multimodal model.

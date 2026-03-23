@@ -1,4 +1,5 @@
 import { ingestTextToOpenSearch } from './service/ingest-chunks';
+import { parseImageToMarkdown } from './service/parse-image-to-md';
 import { parseWithBda } from './service/parse-with-bda';
 import { parseWithMarkerServer } from './service/parse-with-marker-server';
 import { parseXlsxToMarkdown } from './service/parse-xlsx-to-md';
@@ -25,6 +26,10 @@ type ParseResult =
     markdownText: string;
     jobId: string;
     imageCount: number;
+  }
+  | {
+    parser: 'image-model';
+    markdownText: string;
   }
   | {
     parser: 'direct-text';
@@ -105,6 +110,18 @@ async function parseInputToMarkdown(params: {
     };
   }
 
+  if (parseRoute === 'image-description') {
+    const imageResult = await parseImageToMarkdown({
+      inputs3bucket: params.inputs3bucket,
+      inputs3key: params.inputs3key,
+    });
+
+    return {
+      parser: 'image-model',
+      markdownText: imageResult.markdownText,
+    };
+  }
+
   const documentParseStrategy = resolveDocumentParseStrategy();
   logWithTimestamp(
     'INGEST',
@@ -152,7 +169,7 @@ export async function parseAndIngestToOpenSearch(params: {
   accessControl?: Partial<AccessControl>;
 }): Promise<{
   knowledgeBaseId: string;
-  parser: 'bda' | 'marker-server' | 'direct-text' | 'xlsx-local';
+  parser: 'bda' | 'marker-server' | 'image-model' | 'direct-text' | 'xlsx-local';
   reusedExistingParse: boolean;
   parsedMarkdownS3Uri: string;
   invocationArn?: string;

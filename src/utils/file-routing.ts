@@ -14,15 +14,20 @@ const TEXT_EXTENSIONS = new Set([
   'log',
 ]);
 
+const IMAGE_DESCRIPTION_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+]);
+
 const DOCUMENT_PARSER_EXTENSIONS = new Set([
   'pdf',
   'doc',
   'docx',
   'ppt',
   'pptx',
-  'jpg',
-  'jpeg',
-  'png',
   'tif',
   'tiff',
   'bmp',
@@ -33,7 +38,11 @@ const XLSX_LOCAL_EXTENSIONS = new Set([
   'xls',
 ]);
 
-export type ParseRoute = 'direct-text' | 'document-parser' | 'xlsx-local';
+export type ParseRoute =
+  | 'direct-text'
+  | 'image-description'
+  | 'document-parser'
+  | 'xlsx-local';
 
 export function extractFileExtension(key: string): string {
   const lastDotIndex = key.lastIndexOf('.');
@@ -47,6 +56,9 @@ export function chooseParseRouteByKey(key: string): ParseRoute {
   const ext = extractFileExtension(key);
   if (TEXT_EXTENSIONS.has(ext)) {
     return 'direct-text';
+  }
+  if (IMAGE_DESCRIPTION_EXTENSIONS.has(ext)) {
+    return 'image-description';
   }
   if (XLSX_LOCAL_EXTENSIONS.has(ext)) {
     return 'xlsx-local';
