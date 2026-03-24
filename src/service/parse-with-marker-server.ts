@@ -255,18 +255,25 @@ async function inlineMarkerImageDescriptions(params: {
         continue;
       }
 
-      const localFilePath = await downloadMarkerImageToFile({
-        baseUrl: params.baseUrl,
-        jobId: params.jobId,
-        image,
-        directoryPath: tempDirectoryPath,
-      });
-      const localImageBytes = await fs.readFile(localFilePath);
-      const description = await describeImageWithClaude({
-        imageBytes: localImageBytes,
-        fileName: image.name,
-      });
-      descriptionsByImageName.set(image.name, description);
+      try {
+        const localFilePath = await downloadMarkerImageToFile({
+          baseUrl: params.baseUrl,
+          jobId: params.jobId,
+          image,
+          directoryPath: tempDirectoryPath,
+        });
+        const localImageBytes = await fs.readFile(localFilePath);
+        const description = await describeImageWithClaude({
+          imageBytes: localImageBytes,
+          fileName: image.name,
+        });
+        descriptionsByImageName.set(image.name, description);
+      } catch (error) {
+        logWithTimestamp(
+          'MARKER',
+          `Skipping image description after error. jobId=${params.jobId} image=${image.name} reason=${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
 
     return replaceMarkdownImageReferences({

@@ -88,6 +88,7 @@ BEDROCK_EMBEDDING_MODEL_ID=       # default: amazon.titan-embed-text-v2:0
 EMBEDDING_CONCURRENCY=30          # default: 30
 MOTERRA_MARKER_SERVER_POLL_INTERVAL_MS=3000
 MOTERRA_MARKER_SERVER_TIMEOUT_MS=1800000
+DEV_FORCE_INGEST_EXISTING_MD=false
 REDIS_URL=redis://127.0.0.1:6379  # default
 INGEST_QUEUE_NAME=ingest-jobs     # default
 INGEST_WORKER_CONCURRENCY=2       # default
@@ -112,3 +113,5 @@ When `DOCUMENT_PARSE_STRATEGY=moterra-marker-server`, ingest does the following:
 - deletes the temporary local image files
 
 Direct standalone image uploads do not use this flow; they are described directly with the configured multimodal model.
+
+If a parsed markdown file already exists at `<source-key>.md`, ingest reuses it when it is not older than the source object. Setting `DEV_FORCE_INGEST_EXISTING_MD=true` forces reuse even when that markdown is older than the source file.

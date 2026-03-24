@@ -8,11 +8,16 @@ import { normalizeAccessControl } from './utils/access-control';
 import { chooseParseRouteByKey } from './utils/file-routing';
 import { createDocumentIdFromStableSource } from './utils/ids';
 import { logWithTimestamp } from './utils/logging';
-import { readTextFromS3, writeTextToS3 } from './utils/s3';
+import { headS3Object, readTextFromS3, writeTextToS3 } from './utils/s3';
 import { prepareTextForChunking } from './utils/text';
 import type { AccessControl, DocumentParseStrategy } from './types';
 
 type ParseResult =
+  | {
+    parser: 'existing-markdown';
+    markdownText: string;
+    reusedExistingResult: true;
+  }
   | {
     parser: 'bda';
     markdownText: string;
@@ -55,6 +60,13 @@ function resolveDocumentParseStrategy(): DocumentParseStrategy {
   return configuredStrategy;
 }
 
+function isEnvTrue(value: string | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+  return ['true', '1', 'yes', 'on'].includes(value.trim().toLowerCase());
+}
+
 function buildParsedMarkdownTarget(params: {
   sourceBucket: string;
   sourceKey: string;
@@ -73,6 +85,94 @@ function buildParsedMarkdownTarget(params: {
   };
 }
 
+function isS3ObjectMissingError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  const errorWithMetadata = error as Error & {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+
+  return (
+    errorWithMetadata.name === 'NotFound' ||
+    errorWithMetadata.name === 'NoSuchKey' ||
+    errorWithMetadata.Code === 'NotFound' ||
+    errorWithMetadata.Code === 'NoSuchKey' ||
+    errorWithMetadata.$metadata?.httpStatusCode === 404
+  );
+}
+
+async function tryReadExistingParsedMarkdown(params: {
+  sourceBucket: string;
+  sourceKey: string;
+}): Promise<string | null> {
+  const parsedMarkdownTarget = buildParsedMarkdownTarget({
+    sourceBucket: params.sourceBucket,
+    sourceKey: params.sourceKey,
+  });
+  const forceExistingMarkdownReuse = isEnvTrue(
+    optionalEnv('DEV_FORCE_INGEST_EXISTING_MD'),
+  );
+
+  try {
+    const [sourceObject, parsedObject] = await Promise.all([
+      headS3Object({
+        bucketName: params.sourceBucket,
+        keyName: params.sourceKey,
+      }),
+      headS3Object({
+        bucketName: parsedMarkdownTarget.bucketName,
+        keyName: parsedMarkdownTarget.keyName,
+      }),
+    ]);
+
+    const sourceLastModified = sourceObject.lastModified?.getTime() ?? 0;
+    const parsedLastModified = parsedObject.lastModified?.getTime() ?? 0;
+
+    if (parsedLastModified < sourceLastModified && !forceExistingMarkdownReuse) {
+      logWithTimestamp(
+        'INGEST',
+        `Existing parsed markdown is older than source. source=s3://${params.sourceBucket}/${params.sourceKey} parsed=${parsedMarkdownTarget.s3Uri}`,
+      );
+      return null;
+    }
+
+    if (parsedLastModified < sourceLastModified && forceExistingMarkdownReuse) {
+      logWithTimestamp(
+        'INGEST',
+        `DEV_FORCE_INGEST_EXISTING_MD is enabled. Reusing older parsed markdown. source=s3://${params.sourceBucket}/${params.sourceKey} parsed=${parsedMarkdownTarget.s3Uri}`,
+      );
+    }
+
+    const existingMarkdown = await readTextFromS3({
+      bucketName: parsedMarkdownTarget.bucketName,
+      keyName: parsedMarkdownTarget.keyName,
+    });
+
+    if (!existingMarkdown.trim()) {
+      logWithTimestamp(
+        'INGEST',
+        `Existing parsed markdown is empty. parsed=${parsedMarkdownTarget.s3Uri}`,
+      );
+      return null;
+    }
+
+    logWithTimestamp(
+      'INGEST',
+      `Reusing existing parsed markdown: ${parsedMarkdownTarget.s3Uri}`,
+    );
+    return existingMarkdown;
+  } catch (error) {
+    if (isS3ObjectMissingError(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 async function parseInputToMarkdown(params: {
   inputs3bucket: string;
   inputs3key: string;
@@ -88,6 +188,19 @@ async function parseInputToMarkdown(params: {
     return {
       parser: 'direct-text',
       markdownText: text,
+    };
+  }
+
+  const existingParsedMarkdown = await tryReadExistingParsedMarkdown({
+    sourceBucket: params.inputs3bucket,
+    sourceKey: params.inputs3key,
+  });
+
+  if (existingParsedMarkdown) {
+    return {
+      parser: 'existing-markdown',
+      markdownText: existingParsedMarkdown,
+      reusedExistingResult: true,
     };
   }
 
@@ -169,7 +282,13 @@ export async function parseAndIngestToOpenSearch(params: {
   accessControl?: Partial<AccessControl>;
 }): Promise<{
   knowledgeBaseId: string;
-  parser: 'bda' | 'marker-server' | 'image-model' | 'direct-text' | 'xlsx-local';
+  parser:
+    | 'existing-markdown'
+    | 'bda'
+    | 'marker-server'
+    | 'image-model'
+    | 'direct-text'
+    | 'xlsx-local';
   reusedExistingParse: boolean;
   parsedMarkdownS3Uri: string;
   invocationArn?: string;
@@ -226,7 +345,9 @@ export async function parseAndIngestToOpenSearch(params: {
     knowledgeBaseId,
     parser: parseResult.parser,
     reusedExistingParse:
-      parseResult.parser === 'bda' ? parseResult.reusedExistingResult : false,
+      parseResult.parser === 'bda' || parseResult.parser === 'existing-markdown'
+        ? parseResult.reusedExistingResult
+        : false,
     parsedMarkdownS3Uri: parsedMarkdownTarget.s3Uri,
     invocationArn:
       parseResult.parser === 'bda' ? parseResult.invocationArn : undefined,
